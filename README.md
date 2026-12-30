@@ -8,31 +8,33 @@ in one HTML file.
 
 - **Seven portfolio strategies**, from equal weight to maximum Sharpe, risk parity and minimum CVaR
 - **Walk-forward backtests** with drifting weights and trading costs, tested for look-ahead
+- **Checks on the results themselves**: correction for testing many strategies, other settings, each decade, break-even costs
 - **Six VaR and expected shortfall models**, including GARCH, each checked with standard statistical tests
 - **Stress tests and simulations**: replay past crises, invent a shock, project savings
 - **Real data included**: US stocks, Treasuries, gold and silver since 1975, and eight currencies daily since 1999
 
 ## What it found
 
-**1. Spreading risk evenly beat spreading money evenly, but few claims survive scrutiny.**
+**1. Smarter weighting looked better than equal weighting, but 41 years cannot prove it.**
 Four assets, January 1985 to September 2026, rebalanced quarterly at 10 bps per trade:
 
-| Strategy | Return | Volatility | Sharpe | Deepest drawdown | Sharpe vs equal weight (95% range) |
-|---|--:|--:|--:|--:|--:|
-| Equal weight | 8.3% | 9.2% | 0.41 | −25.9% | benchmark |
-| Inverse volatility | 8.4% | 6.9% | 0.52 | −19.1% | +0.11 (+0.03 to +0.22) |
-| Minimum variance | 7.6% | 5.3% | 0.53 | −17.7% | +0.12 (−0.15 to +0.41) |
-| **Risk parity** | 8.3% | 6.3% | 0.55 | −17.8% | +0.14 (+0.02 to +0.28) |
-| Hierarchical risk parity | 7.8% | 5.4% | 0.56 | −17.0% | +0.15 (−0.09 to +0.42) |
-| Maximum Sharpe | 10.3% | 9.0% | 0.62 | −23.4% | +0.21 (−0.10 to +0.55) |
-| Minimum CVaR | 7.2% | 5.8% | 0.43 | −17.7% | +0.03 (−0.24 to +0.32) |
+| Strategy | Return | Volatility | Sharpe | Deepest drawdown | Sharpe vs equal weight (95% range) | Adjusted p |
+|---|--:|--:|--:|--:|--:|--:|
+| Equal weight | 8.3% | 9.2% | 0.41 | −25.9% | benchmark | |
+| Inverse volatility | 8.4% | 6.9% | 0.52 | −19.1% | +0.11 (+0.03 to +0.22) | 0.053 |
+| Minimum variance | 7.6% | 5.3% | 0.53 | −17.7% | +0.12 (−0.15 to +0.41) | 0.502 |
+| **Risk parity** | 8.3% | 6.3% | 0.55 | −17.8% | +0.14 (+0.02 to +0.28) | 0.092 |
+| Hierarchical risk parity | 7.8% | 5.4% | 0.56 | −17.0% | +0.15 (−0.09 to +0.42) | 0.363 |
+| Maximum Sharpe | 10.3% | 9.0% | 0.62 | −23.4% | +0.21 (−0.10 to +0.55) | 0.363 |
+| Minimum CVaR | 7.2% | 5.8% | 0.43 | −17.7% | +0.03 (−0.24 to +0.32) | 0.861 |
 
-Maximum Sharpe has the best score, yet 41 years are not enough to rule out luck. Only
-inverse volatility and risk parity have ranges above zero, and with six comparisons even
-that is suggestive, not proof.
+Taken one at a time, inverse volatility and risk parity seem to win: their ranges sit above
+zero. But six strategies were tried, and the best of six will often look good by luck. The
+adjusted p-value corrects for that, and none falls below the usual 0.05. What did hold up is
+the lower risk: every strategy had a smaller worst loss than equal weight.
 
 **2. The same methods did not help with currencies.** Every optimiser had a lower Sharpe
-ratio than equal weight, and for five of the six the range is entirely below zero.
+ratio than equal weight. For five of the six that remains clear after the same correction.
 
 **3. The textbook VaR model fails when it matters.** For an equal-weight currency
 portfolio, 6,006 daily forecasts at 99% should be breached about 60 times:
@@ -47,6 +49,25 @@ portfolio, 6,006 daily forecasts at 99% should be breached about 60 times:
 | Normal | 109 | <0.001 | <0.001 | no |
 
 The normal model was breached 1.8 times as often as promised, and its breaches cluster.
+Filtered historical simulation cut its forecast error by 14% (Diebold-Mariano p = 0.006).
+
+**4. The "best" portfolio is mostly a mirage.** On simulated markets, where the right answer
+is known, each strategy saw ten years of monthly history. This is the share of the best
+possible Sharpe ratio it really achieved, averaged over 200 markets:
+
+| Strategy | 5 assets | 20 assets | 50 assets |
+|---|--:|--:|--:|
+| Inverse volatility | 92% | 86% | 80% |
+| Equal weight | 91% | 86% | 80% |
+| Risk parity | 91% | 85% | 79% |
+| Hierarchical risk parity | 89% | 84% | 79% |
+| Minimum variance | 85% | 75% | 71% |
+| Minimum CVaR | 82% | 73% | 68% |
+| Maximum Sharpe | 79% | 72% | 69% |
+
+With 50 assets, the maximum Sharpe portfolio showed a Sharpe ratio of 1.03 on the history it
+was fitted to and really delivered 0.28. The simulated assets resemble stocks that share one
+market, which suits equal weighting. Other markets would give other gaps.
 
 > The monthly data are averages, which makes volatility and drawdowns look milder than an
 > investor would have felt. Read [the data notes](docs/data.md) before quoting any number.
@@ -65,6 +86,9 @@ More commands:
 
 ```bash
 risklab optimize --strategy max-sharpe --max-weight 0.4
+risklab robustness                        # could the result be luck?
+risklab experiment --trials 200           # simulated markets with known answers
+risklab report --settings-grid            # adds nine other settings to the report
 risklab var --dataset currencies --strategy equal-weight --level 0.99
 risklab stress --shock "Gold=-20%" --shock "US stocks=-30%"
 risklab simulate --years 20 --start 10000 --contribution 200 --goal 100000
@@ -109,6 +133,7 @@ GitHub shows HTML files as code, so download [multi-asset.html](docs/multi-asset
 | `src/risklab/data/` | Loading and checking prices; the bundled datasets |
 | `src/risklab/optimize.py`, `covariance.py` | Portfolio construction |
 | `src/risklab/backtest.py`, `metrics.py` | Walk-forward engine, statistics, bootstrap |
+| `src/risklab/robustness.py`, `experiment.py` | Is the result luck, and what does estimation error cost? |
 | `src/risklab/var.py` | Risk forecasts and the tests of them |
 | `src/risklab/stress.py`, `simulate.py` | Scenarios and projections |
 | `src/risklab/report.py`, `templates/` | The HTML report |

@@ -9,7 +9,7 @@ from importlib.resources import files
 import numpy as np
 import pandas as pd
 
-from risklab import __version__, metrics, simulate, stress, var
+from risklab import __version__, metrics, robustness, simulate, stress, var
 from risklab.backtest import walk_forward
 from risklab.covariance import correlation, ledoit_wolf
 from risklab.data import Dataset
@@ -20,7 +20,7 @@ from risklab.optimize import (
     risk_contributions,
 )
 
-BENCHMARK = "equal-weight"
+BENCHMARK = robustness.BENCHMARK
 CHART_VAR_MODEL = "filtered"
 PROJECTION_YEARS = 10
 
@@ -50,15 +50,27 @@ def _clean(record: dict) -> dict:
 
 
 def build_payload(
-    dataset: Dataset, *, cov: str = "ledoit-wolf", cost_bps: float = 10.0, var_level: float = 0.95
+    dataset: Dataset,
+    *,
+    cov: str = "ledoit-wolf",
+    cost_bps: float = 10.0,
+    var_level: float = 0.95,
+    settings_grid: bool = False,
 ) -> dict:
-    """Run every analysis and return plain data for the page."""
+    """Run every analysis and return plain data for the page.
+
+    `settings_grid` repeats every backtest with nine combinations of lookback and
+    rebalancing, which takes several times longer.
+    """
     ppy = dataset.periods_per_year
     results = {
         name: walk_forward(dataset, make_strategy(name, cov=cov), cost_bps=cost_bps)
         for name in STRATEGIES
     }
     benchmark = results[BENCHMARK]
+    adjusted = robustness.adjusted_p_values(results, samples=1000)["adjusted_p"]
+    periods = robustness.by_period(results)
+    grid = _settings_grid(dataset, cov, cost_bps) if settings_grid else None
     tested = len(benchmark.returns)
     var_window = min(dataset.lookback, tested // 2)
     if var_window < 20:
@@ -98,6 +110,11 @@ def build_payload(
             "label": STRATEGIES[name],
             "stats": _clean(result.summary()),
             "sharpe_difference": difference,
+            "adjusted_p": None if name == BENCHMARK else round(float(adjusted[name]), 4),
+            "break_even_bps": None
+            if name == BENCHMARK
+            else _cost_label(robustness.break_even_cost(result, benchmark)),
+            "by_period": _numbers(periods[name], 3) if len(periods) else [],
             "growth": _numbers(metrics.wealth(result.returns), 4),
             "drawdown": _numbers(metrics.drawdown(result.returns), 4),
             "drawdowns": [
@@ -151,7 +168,37 @@ def build_payload(
             "asset_x": _numbers(np.sqrt(np.diag(full_cov) * ppy)),
             "asset_y": _numbers(mean * ppy),
         },
+        "blocks": [str(label) for label in periods.index],
+        "grid": grid,
         "strategies": strategies,
+    }
+
+
+def _cost_label(bps: float) -> str:
+    """Words for the cost level at which the advantage over the benchmark is gone."""
+    if bps == 0:
+        return "none"
+    return "over 1,000" if math.isinf(bps) else f"{bps:.0f}"
+
+
+def _settings_grid(dataset: Dataset, cov: str, cost_bps: float) -> dict | None:
+    """Half, normal and double the usual lookback and rebalancing gap."""
+    base = dataset.lookback
+    # Doubling is kept only if it still leaves half of the history to test on.
+    longest = 2 * base if 4 * base <= len(dataset.returns) else int(1.5 * base)
+    if longest >= len(dataset.returns) // 2:
+        return None
+    lookbacks = [base // 2, base, longest]
+    every = dataset.rebalance_every
+    rebalances = sorted({max(every // 3, 1), every, every * 3})
+    names = [name for name in STRATEGIES if name != BENCHMARK]
+    table = robustness.sensitivity(
+        dataset, names, lookbacks=lookbacks, rebalances=rebalances, cov=cov, cost_bps=cost_bps
+    )
+    return {
+        "lookbacks": lookbacks,
+        "rebalances": rebalances,
+        "values": {name: _numbers(table[name], 3) for name in names},
     }
 
 

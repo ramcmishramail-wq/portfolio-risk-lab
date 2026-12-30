@@ -20,8 +20,8 @@ All portfolios are long-only and fully invested.
 |---|---|
 | Equal weight | 1/n. The benchmark |
 | Inverse volatility | Weights proportional to 1/volatility |
-| Minimum variance | Quadratic programme |
-| Maximum Sharpe | Convex reformulation: minimise *y′Σy* with *(μ − r)′y = 1*, then rescale. If no asset beat the risk-free rate in the window, minimum variance is used |
+| Minimum variance | The same exact solver, with every asset's reward set to one |
+| Maximum Sharpe | Solved exactly as a non-negative least squares problem, with or without weight limits. If no asset beat the risk-free rate in the window, minimum variance is used |
 | Risk parity | Spinu's convex problem, *½x′Σx − Σ bᵢ ln xᵢ*, by coordinate descent |
 | Hierarchical risk parity | López de Prado (2016): cluster by correlation, split risk down the tree |
 | Minimum CVaR | Rockafellar and Uryasev (2000) linear programme on past periods, at 95% |
@@ -31,10 +31,34 @@ towards a scaled identity matrix (the default).
 
 ## Is the difference real?
 
-Each strategy's Sharpe ratio is compared with equal weight using a paired stationary
-bootstrap (Politis and Romano, 1994). Blocks average 12 periods, and the same blocks are
-drawn for both strategies, so shared market moves cancel. The interval is the 2.5th to
-97.5th percentile. It is not adjusted for making six comparisons.
+**Range.** Each strategy's Sharpe ratio is compared with equal weight using a paired
+stationary bootstrap (Politis and Romano, 1994). Blocks average 12 periods, and the same
+blocks are drawn for both strategies, so shared market moves cancel. The interval is the
+2.5th to 97.5th percentile and treats each comparison on its own.
+
+**Adjusted p-value.** Trying six strategies gives luck six chances. The Romano-Wolf (2005)
+step-down compares each statistic with the largest one that chance produces across all the
+strategies still in play, using the same bootstrap draws for all of them. It controls the
+chance of even one false claim. A test in `tests/test_robustness.py` simulates eight
+strategies with no edge: plain tests claim a winner far more often than 5% of the time, the
+adjusted ones do not.
+
+**Other settings.** The settings grid repeats every backtest with other lookbacks and
+rebalancing gaps. All runs cover the same dates, starting after the longest lookback, so
+only the settings differ. That is why its numbers differ slightly from the main table.
+
+**Break-even cost.** The trading cost at which the Sharpe advantage is gone, with both sides
+paying the same rate. Costs do not affect the weights, so this is exact.
+
+## The simulated-market experiment
+
+Each simulated market has one common factor (15% volatility and a 5% premium a year, betas
+from 0.5 to 1.5), independent noise of 10% to 30% a year, and a small random alpha for each
+asset (1% a year standard deviation). A strategy sees 120 months of simulated returns. Its
+weights are then scored with the true means and covariances, as a share of the best Sharpe
+ratio any long-only portfolio could have. Because betas centre on one, equal weighting is a
+strong competitor by design. The experiment shows how much estimation error costs in such a
+market, not that equal weighting is best everywhere.
 
 ## VaR and expected shortfall
 
@@ -56,6 +80,7 @@ test sample, and the Ledoit-Wolf matrix equals scikit-learn's.
 | Christoffersen (1998) | Is a breach more likely right after another one? |
 | Acerbi-Szekely (2014), second test | Are losses beyond VaR as large as forecast? The −0.70 cut-off was derived for 97.5% and 250 periods, so it is a rule of thumb at other settings |
 | Quantile loss | Which model is most accurate overall? Used for ranking |
+| Diebold-Mariano (1995) | Is a model's quantile loss really different from the normal model's? Uses Newey-West errors |
 | Basel traffic light | How do the latest 250 periods look? |
 
 ## Stress tests and simulation
@@ -69,21 +94,23 @@ test sample, and the Ledoit-Wolf matrix equals scikit-learn's.
 
 ## Known limits
 
-- Two small universes. Four assets and eight currencies cannot show how the optimisers
-  behave with hundreds of assets.
+- Two small universes. Four assets and eight currencies say little about larger ones. The
+  experiment goes up to 50 assets, but on simulated data.
 - The assets were chosen today, knowing that they survived.
 - Costs are proportional. There is no market impact, tax or fund fee.
-- Settings such as the 120-month lookback were set once and not tuned, but other
-  reasonable settings give other numbers.
+- Settings such as the 120-month lookback were set once and not tuned. The
+  settings grid shows how much other choices matter.
 
 ## References
 
 - Acerbi, C. and Szekely, B. (2014). Backtesting expected shortfall. *Risk*.
 - Christoffersen, P. (1998). Evaluating interval forecasts. *International Economic Review*.
+- Diebold, F. and Mariano, R. (1995). Comparing predictive accuracy. *Journal of Business and Economic Statistics*.
 - Kupiec, P. (1995). Techniques for verifying the accuracy of risk measurement models. *Journal of Derivatives*.
 - Ledoit, O. and Wolf, M. (2004). A well-conditioned estimator for large-dimensional covariance matrices. *Journal of Multivariate Analysis*.
 - López de Prado, M. (2016). Building diversified portfolios that outperform out of sample. *Journal of Portfolio Management*.
 - Politis, D. and Romano, J. (1994). The stationary bootstrap. *Journal of the American Statistical Association*.
 - Rockafellar, R. T. and Uryasev, S. (2000). Optimization of conditional value-at-risk. *Journal of Risk*.
+- Romano, J. and Wolf, M. (2005). Stepwise multiple testing as formalized data snooping. *Econometrica*.
 - Spinu, F. (2013). An algorithm for computing risk parity weights. SSRN.
 - Working, H. (1960). Note on the correlation of first differences of averages in a random chain. *Econometrica*.

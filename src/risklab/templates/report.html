@@ -211,9 +211,20 @@ function draw() {
     readout: i => [day(D.rebalances[i]), D.assets.map((a, k) => [a, pct(S.weights[i][k]), assetColor(k)]).reverse()] });
   c.append(dataView(["Last in year", ...D.assets], yearEnds(D.rebalances).map(i => [day(D.rebalances[i]), ...S.weights[i].map(v => pct(v))])));
 
-  c = card("All strategies compared", `Same data, dates and costs. The last column is the Sharpe ratio minus ${B.label.toLowerCase()}'s, with a 95% bootstrap range. If the range includes zero, the history does not settle which is better. Six comparisons are made, so one can look convincing by luck.`, true);
+  c = card("All strategies compared", `Same data, dates and costs. "Sharpe difference" is against ${B.label.toLowerCase()}, with a 95% bootstrap range. "Adjusted p" allows for trying six strategies at once: below 0.05, luck alone is an unlikely explanation.`, true);
   const keys = Object.keys(D.strategies);
-  c.append(table(["Strategy", "Return", "Volatility", "Sharpe", "Sortino", "Deepest drawdown", "Traded per year", "Sharpe difference"], keys.map(k => { const s = D.strategies[k], d = s.sharpe_difference; return [s.label, pct(s.stats.annual_return), pct(s.stats.annual_volatility), num(s.stats.sharpe), num(s.stats.sortino), pct(s.stats.max_drawdown), pct(s.stats.annual_turnover, 0), d ? `${signed(d[0])}  (${signed(d[1])} to ${signed(d[2])})` : "Benchmark"]; }), keys.indexOf(key)));
+  c.append(table(["Strategy", "Return", "Volatility", "Sharpe", "Sortino", "Deepest drawdown", "Traded per year", "Sharpe difference", "Adjusted p"], keys.map(k => { const s = D.strategies[k], d = s.sharpe_difference; return [s.label, pct(s.stats.annual_return), pct(s.stats.annual_volatility), num(s.stats.sharpe), num(s.stats.sortino), pct(s.stats.max_drawdown), pct(s.stats.annual_turnover, 0), d ? `${signed(d[0])}  (${signed(d[1])} to ${signed(d[2])})` : "Benchmark", pval(s.adjusted_p)]; }), keys.indexOf(key)));
+
+  if (D.blocks.length > 1) {
+    c = card("Did it work in every period?", "Sharpe ratio in each stretch of the backtest. A good strategy should not depend on one lucky decade." + (same ? "" : S.break_even_bps === "none" ? " Even with free trading, the overall Sharpe ratio is no better than equal weight." : ` The overall advantage in Sharpe ratio would vanish at trading costs of ${S.break_even_bps} basis points.`), !D.grid || same);
+    if (!same) c.append(legend(names.map(n => [...n, "box"])));
+    bars(c, D.blocks.map((b, i) => ({ name: b.replace("-", "–"), values: pair("by_period").map(v => v[i]) })), names, v => num(v), "Sharpe ratio by period");
+    c.append(dataView(["Period", ...keys.map(k => D.strategies[k].label)], D.blocks.map((b, i) => [b.replace("-", "–"), ...keys.map(k => num(D.strategies[k].by_period[i]))])));
+  }
+  if (D.grid && !same) {
+    c = card("Would other settings change the answer?", `Sharpe ratio minus ${B.label.toLowerCase()}'s for nine combinations, all over the same dates. Blue is better than the benchmark, red is worse.`);
+    settings(c, D.grid.values[key]);
+  }
 
   c = card("Where the risk sits now", `Weights at the latest rebalance against each asset's share of portfolio variance over the last ${D.lookback} ${period}s.`);
   const pairSeries = [["Weight", "var(--s1)"], ["Share of risk", "var(--s2)"]], last = S.weights.at(-1);
@@ -239,9 +250,9 @@ function draw() {
   timeChart(c, { n: r.length, dates: vd, lo: Math.min(...r, ...loss) * 1.05, hi: Math.max(...r) * 1.05, height: 300, format: v => pct(v, Math.max(...r) < .05 ? 1 : 0), label: "Results against VaR limit",
     draw: (root, X, Y) => { sv(root, "path", { d: r.map((v, i) => `M${X(i).toFixed(1)} ${Y(0).toFixed(1)}V${Y(v).toFixed(1)}`).join(""), style: `stroke:var(--axis);stroke-width:${Math.max(.6, Math.min(3, (X(1) - X(0)) * .7))};fill:none` }); line(root, path(loss, X, Y), "var(--s1)").style.strokeWidth = r.length > 1500 ? 1.25 : 2; S.breach.forEach(i => sv(root, "circle", { cx: X(i), cy: Y(r[i]), r: r.length > 1500 ? 2.5 : 4, style: "fill:var(--critical);stroke:var(--surface);stroke-width:1" })); },
     readout: i => [day(vd[i]), [["Result", pct(r[i], 2), "var(--axis)"], ["Forecast limit", pct(loss[i], 2), "var(--s1)"], ...(r[i] < loss[i] ? [["", "Limit broken", "var(--critical)"]] : [])]] });
-  c.append(el("p", { className: "sub", style: "margin-top:12px", textContent: "The six models on the same data, best quantile loss first. A low p-value (below 0.05) is evidence against the model: the first tests the number of breaks, the second whether they cluster." }));
+  c.append(el("p", { className: "sub", style: "margin-top:12px", textContent: "The six models on the same data, best quantile loss first. A low p-value (below 0.05) is evidence against the model: the first tests the number of breaks, the second whether they cluster. Error is the quantile loss, where negative beats the normal model." }));
   const mark = (ok, t) => { const s = el("span", { textContent: (ok ? "✓ " : "✕ ") + t }); return s; };
-  c.append(table(["Model", "Breaks", "Expected", "Rate p-value", "Clustering p-value", "Tail size test", `Zone, last ${Math.min(250, r.length)}`], S.var_tests.map(t => [t.model, String(t.breaches), num(t.expected, 0), pval(t.kupiec_p), pval(t.independence_p), mark(t.es_passed, num(t.es_statistic)), t.zone[0].toUpperCase() + t.zone.slice(1)])));
+  c.append(table(["Model", "Breaks", "Expected", "Rate p-value", "Clustering p-value", "Tail size test", "Error vs normal model", `Zone, last ${Math.min(250, r.length)}`], S.var_tests.map(t => [t.model, String(t.breaches), num(t.expected, 0), pval(t.kupiec_p), pval(t.independence_p), mark(t.es_passed, num(t.es_statistic)), t.model === "Normal" ? "–" : `${t.loss_vs_normal > 0 ? "+" : ""}${pct(t.loss_vs_normal)} (p ${pval(t.loss_p)})`, t.zone[0].toUpperCase() + t.zone.slice(1)])));
 
   c = card(`The next ${D.projection_years} years, if they resemble the past`, `Value of 100, from 2,000 reshuffled histories. Half of them end inside the darker band and 90% inside the lighter one. ${S.chance_of_loss < .01 ? "Fewer than 1%" : pct(S.chance_of_loss, 0)} end below 100.`);
   const F = S.fan, months = F.length - 1;
@@ -279,6 +290,23 @@ function frontier(host) {
     hoverable(sv(root, "circle", { cx: x, cy: y, r: 13, style: "fill:transparent" }), a, [["return", pct(F.asset_y[i])], ["volatility", pct(F.asset_x[i])]]);
   });
   host.append(dataView(["Portfolio", "Return", "Volatility"], [...D.assets.map((a, i) => [a, pct(F.asset_y[i]), pct(F.asset_x[i])]), ...F.x.map((x, i) => [`Frontier ${i + 1}`, pct(F.y[i]), pct(x)])]));
+}
+function settings(host, values) {
+  const G = D.grid, width = Math.max(host.clientWidth - 36, 260), L = 116, gapY = 44, cw = (width - L) / G.rebalances.length, ch = 46, height = gapY + ch * G.lookbacks.length;
+  const top = Math.max(.1, ...Object.values(G.values).flat().map(Math.abs));
+  const root = sv(host, "svg", { viewBox: `0 0 ${width} ${height}`, height, role: "group", "aria-label": "Sharpe difference by settings" });
+  sv(root, "text", { x: L + (width - L) / 2, y: 14, "text-anchor": "middle" }, `Rebalanced every … ${period}s`);
+  G.rebalances.forEach((r, j) => sv(root, "text", { x: L + cw * (j + .5), y: 34, "text-anchor": "middle", class: "strong" }, r));
+  G.lookbacks.forEach((l, i) => {
+    sv(root, "text", { x: 0, y: gapY + ch * (i + .5) + 4, class: "strong" }, `Past ${l} ${period}s`);
+    G.rebalances.forEach((r, j) => {
+      const v = values[i * G.rebalances.length + j], strength = Math.round(Math.abs(v) / top * 85);
+      const box = sv(root, "rect", { x: L + cw * j + 1, y: gapY + ch * i + 1, width: cw - 2, height: ch - 2, rx: 4, style: `fill:color-mix(in oklab, var(${v < 0 ? "--s8" : "--s1"}) ${strength}%, var(--mid))` });
+      sv(root, "text", { x: L + cw * (j + .5), y: gapY + ch * (i + .5) + 4, "text-anchor": "middle", style: `pointer-events:none;fill:${strength > 47 ? "#fff" : "var(--ink)"}` }, signed(v));
+      hoverable(box, `Past ${l} ${period}s, rebalanced every ${r}`, [["Sharpe difference", signed(v)]]);
+    });
+  });
+  host.append(dataView(["Lookback", ...G.rebalances.map(r => `Every ${r}`)], G.lookbacks.map((l, i) => [String(l), ...G.rebalances.map((_, j) => signed(values[i * G.rebalances.length + j]))])));
 }
 function heatmap(host) {
   const n = D.assets.length, width = Math.max(host.clientWidth - 36, 260), L = Math.min(120, width * .3), cell = Math.min(56, (width - L) / n), height = 26 + cell * n;

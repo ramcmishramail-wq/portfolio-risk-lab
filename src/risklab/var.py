@@ -264,10 +264,34 @@ def acerbi_szekely(
     return statistic, statistic > -0.70
 
 
-def quantile_loss(returns: np.ndarray, var: np.ndarray, tail: float) -> float:
-    """Average pinball loss. Lower is better, and only the true VaR minimises it."""
+def quantile_losses(returns: np.ndarray, var: np.ndarray, tail: float) -> np.ndarray:
+    """Pinball loss of each forecast. Lower is better, and only the true VaR minimises it."""
     error = returns + var
-    return float(np.mean(np.where(error < 0, (tail - 1) * error, tail * error)))
+    return np.where(error < 0, (tail - 1) * error, tail * error)
+
+
+def quantile_loss(returns: np.ndarray, var: np.ndarray, tail: float) -> float:
+    """Average of `quantile_losses`."""
+    return float(np.mean(quantile_losses(returns, var, tail)))
+
+
+def diebold_mariano(loss_a: np.ndarray, loss_b: np.ndarray) -> TestResult:
+    """Is model A's average loss different from model B's? (Diebold and Mariano 1995)
+
+    A negative statistic favours A. The standard error is Newey-West, because
+    volatility clustering makes loss differences correlated over time.
+    """
+    d = np.asarray(loss_a) - np.asarray(loss_b)
+    n = len(d)
+    centred = d - d.mean()
+    lags = int(np.floor(4 * (n / 100) ** (2 / 9)))
+    variance = centred @ centred / n
+    for lag in range(1, lags + 1):
+        variance += 2 * (1 - lag / (lags + 1)) * (centred[lag:] @ centred[:-lag]) / n
+    if variance <= 1e-300:
+        return TestResult(0.0, 1.0)
+    statistic = float(d.mean() / np.sqrt(variance / n))
+    return TestResult(statistic, float(2 * stats.norm.sf(abs(statistic))))
 
 
 def traffic_light(breaches: np.ndarray, tail: float) -> str:
@@ -305,9 +329,23 @@ def evaluate(table: pd.DataFrame, level: float) -> dict[str, float | int | str |
 
 
 def compare(returns: pd.Series, *, level: float = 0.99, window: int) -> pd.DataFrame:
-    """Test every model on the same periods, best quantile loss first."""
+    """Test every model on the same periods, best quantile loss first.
+
+    `loss_vs_normal` is the change in quantile loss from using a model instead of
+    the normal one (negative is better), and `loss_p` its Diebold-Mariano p-value.
+    """
+    tables = {name: forecast(returns, name, level=level, window=window) for name in MODELS}
+    losses = {
+        name: quantile_losses(t["return"].to_numpy(), t["var"].to_numpy(), 1 - level)
+        for name, t in tables.items()
+    }
+    base = losses["normal"]
     rows = {
-        name: evaluate(forecast(returns, name, level=level, window=window), level)
-        for name in MODELS
+        name: evaluate(table, level)
+        | {
+            "loss_vs_normal": float(losses[name].mean() / base.mean() - 1),
+            "loss_p": diebold_mariano(losses[name], base).p_value,
+        }
+        for name, table in tables.items()
     }
     return pd.DataFrame.from_dict(rows, orient="index").sort_values("quantile_loss")

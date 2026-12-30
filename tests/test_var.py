@@ -144,3 +144,26 @@ def test_bad_settings_are_refused(garch_returns):
         var.forecast(garch_returns, "normal", level=0.01, window=100)
     with pytest.raises(ValueError, match="window"):
         var.forecast(garch_returns, "normal", window=5000)
+
+
+def test_diebold_mariano_by_hand_and_under_the_null():
+    # With n = 50 the rule gives three lags; rebuild the statistic term by term.
+    rng = np.random.default_rng(8)
+    a, b = rng.normal(size=(2, 50))
+    d = a - b - (a - b).mean()
+    long_run = sum(d * d) / 50
+    for lag in (1, 2, 3):
+        long_run += 2 * (1 - lag / 4) * sum(d[lag:] * d[:-lag]) / 50
+    result = var.diebold_mariano(a, b)
+    assert result.statistic == pytest.approx((a - b).mean() / np.sqrt(long_run / 50))
+    rejections = [
+        var.diebold_mariano(*rng.normal(size=(2, 500))).p_value < 0.05 for _ in range(1000)
+    ]
+    assert np.mean(rejections) == pytest.approx(0.05, abs=0.025)
+    assert var.diebold_mariano(a, a).p_value == 1
+
+
+def test_compare_finds_garch_better_than_normal_on_garch_data(garch_returns):
+    table = var.compare(garch_returns, level=0.95, window=1000)
+    assert table.loc["garch", "loss_vs_normal"] < 0 and table.loc["garch", "loss_p"] < 0.05
+    assert table.loc["normal", "loss_vs_normal"] == 0

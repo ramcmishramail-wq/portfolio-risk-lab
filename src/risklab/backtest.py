@@ -29,6 +29,11 @@ class BacktestResult:
         years = len(self.returns) / self.periods_per_year
         return float(self.turnover.iloc[1:].sum() / years)
 
+    def with_cost(self, cost_bps: float) -> pd.Series:
+        """Net returns at another cost level. Exact, because costs never affect the weights."""
+        cost = self.turnover.reindex(self.gross_returns.index, fill_value=0.0) * cost_bps / 1e4
+        return ((1 - cost) * (1 + self.gross_returns) - 1).rename("return")
+
     def summary(self) -> dict[str, float]:
         stats = metrics.summary(self.returns, self.risk_free, self.periods_per_year)
         stats["annual_turnover"] = self.annual_turnover
@@ -42,12 +47,14 @@ def walk_forward(
     lookback: int | None = None,
     rebalance_every: int | None = None,
     cost_bps: float = 10.0,
+    start: int | None = None,
 ) -> BacktestResult:
     """Re-estimate on the last `lookback` periods, hold, and repeat.
 
     The weights held over period t are chosen from periods t-lookback to t-1.
     Between rebalances the weights drift with the market. Costs are charged on
-    the value actually traded, including the first purchase.
+    the value actually traded, including the first purchase. `start` is the first
+    period to hold; set it to compare different lookbacks over the same dates.
     """
     returns, risk_free = dataset.returns, dataset.risk_free
     lookback = lookback or dataset.lookback
@@ -61,14 +68,18 @@ def walk_forward(
             f"The data has {len(returns)} periods, but a lookback of {lookback} needs more."
         )
 
+    first = lookback if start is None else start
+    if not lookback <= first < len(returns):
+        raise ValueError(f"start must be between {lookback} and {len(returns) - 1}.")
+
     values = returns.to_numpy()
     n = returns.shape[1]
     held = np.zeros(n)
     gross, net = [], []
     targets, trades, dates = [], [], []
-    for t in range(lookback, len(returns)):
+    for t in range(first, len(returns)):
         cost = 0.0
-        if (t - lookback) % every == 0:
+        if (t - first) % every == 0:
             past_free = float(risk_free.iloc[t - lookback : t].mean())
             target = strategy(returns.iloc[t - lookback : t], past_free)
             target = target.reindex(returns.columns).to_numpy(dtype=float)
@@ -85,7 +96,7 @@ def walk_forward(
         net.append((1 - cost) * growth - 1)
         held = held * (1 + values[t]) / growth
 
-    index = returns.index[lookback:]
+    index = returns.index[first:]
     when = pd.DatetimeIndex(dates, name="date")
     return BacktestResult(
         returns=pd.Series(net, index=index, name="return"),

@@ -17,6 +17,8 @@ from tests.conftest import make_dataset
         ("optimize --strategy min-variance --max-weight 0.5", "50.0%"),
         ("backtest --strategy hrp", "benchmark"),
         ("var --level 0.95", "GARCH-t"),
+        ("robustness", "2000-2009"),
+        ("experiment --assets 3 --trials 3", "really delivers"),
         ("stress", "October 1987 crash"),
         ("stress --shock Gold=-20%", "Gold (given)"),
         ("simulate --years 2 --paths 200 --goal 9000", "Chance of reaching 9,000"),
@@ -76,7 +78,16 @@ def test_report_numbers_match_the_library(multi):
     assert parity["stats"]["max_drawdown"] == pytest.approx(min(parity["drawdown"]), abs=1e-4)
     limits, tail = np.array(parity["var"]), np.array(parity["returns"][-len(parity["var"]) :])
     assert len(parity["breach"]) == np.sum(tail < -limits)
+    assert payload["grid"] is None
     for strategy in payload["strategies"].values():
         assert pd.DataFrame(strategy["weights"]).sum(axis=1).to_numpy() == pytest.approx(
             1, abs=1e-3
         )
+
+
+def test_settings_grid_covers_the_default_setting(random_returns):
+    data = make_dataset(random_returns)
+    grid = build_payload(data, settings_grid=True)["grid"]
+    assert data.lookback in grid["lookbacks"] and data.rebalance_every in grid["rebalances"]
+    size = len(grid["lookbacks"]) * len(grid["rebalances"])
+    assert all(len(values) == size for values in grid["values"].values())

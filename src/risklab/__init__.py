@@ -5,7 +5,7 @@ from risklab.data import Dataset, load_csv, load_dataset
 from risklab.metrics import summary
 from risklab.optimize import Bounds, make_strategy
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "BacktestResult",

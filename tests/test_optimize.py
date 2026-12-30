@@ -133,3 +133,21 @@ def test_ledoit_wolf_matches_scikit_learn():
 def test_ewma_with_a_long_half_life_is_the_sample_covariance(random_returns):
     close = covariance.ewma(random_returns, half_life=1e9)
     np.testing.assert_allclose(close, random_returns.cov(), rtol=1e-5)
+
+
+@pytest.mark.parametrize("edge", [1e-9, 1e-6, 1e-3])
+@pytest.mark.parametrize("bounds", [Bounds(), Bounds(upper=0.4)])
+def test_max_sharpe_survives_a_tiny_edge_over_cash(edge, bounds, random_returns):
+    # Regression: the general solver used to fail when no asset clearly beat cash.
+    cov = random_returns.cov()
+    mean = pd.Series([edge, -0.01, 0.9 * edge, 0.8 * edge, -0.02], index=cov.index)
+    weights = max_sharpe(mean, cov, 0.0, bounds)
+    assert weights.sum() == pytest.approx(1) and mean @ weights > 0
+    if not bounds.active:
+        assert weights[["B", "E"]].max() < 0.05
+
+
+def test_singular_covariance_falls_back_to_the_general_solver():
+    names = ["A", "B"]
+    cov = pd.DataFrame(0.04, index=names, columns=names)
+    assert min_variance(cov).sum() == pytest.approx(1)

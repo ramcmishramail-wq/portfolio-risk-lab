@@ -12,7 +12,8 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 from scipy.cluster.hierarchy import leaves_list, linkage
-from scipy.optimize import linprog, minimize
+from scipy.linalg import solve_triangular
+from scipy.optimize import linprog, minimize, nnls
 from scipy.spatial.distance import squareform
 
 from risklab.covariance import ESTIMATORS, correlation
@@ -101,8 +102,40 @@ def _quadratic(
     return result.x
 
 
+def _exact_ratio(cov: np.ndarray, reward: np.ndarray, bounds: Bounds) -> np.ndarray | None:
+    """Exact weights with the highest reward per unit of volatility within the limits.
+
+    The weights are proportional to the y that minimises 0.5 y'Cy - reward'y with
+    Ry >= 0, where each row of R states one weight limit in a form that does not
+    depend on the size of y. Both routes below end in non-negative least squares,
+    which needs no starting point or step size. With a reward of one for every
+    asset this is the minimum-variance portfolio. Gives None if C is singular, so
+    the caller can use a general solver.
+    """
+    n = len(cov)
+    try:
+        root = np.linalg.cholesky(cov / (np.trace(cov) / n))
+    except np.linalg.LinAlgError:
+        return None
+    aim = solve_triangular(root, reward / np.abs(reward).max(), lower=True)
+    if not bounds.active:
+        # Only y >= 0 is needed, so solve for y directly. The dual below would lose
+        # precision when every reward is close to zero.
+        y, _ = nnls(root.T, aim)
+        return y / y.sum() if y.sum() > 0 else None
+    limits = np.vstack([np.eye(n) - bounds.lower, bounds.upper - np.eye(n)])
+    pull = solve_triangular(root, limits.T, lower=True)
+    # y = C^-1 (reward + R' price), where price >= 0 is the cost of each limit.
+    price, _ = nnls(pull, -aim)
+    y = solve_triangular(root.T, aim + pull @ price, lower=False)
+    return y / y.sum() if y.sum() > 0 else None
+
+
 def min_variance(cov: pd.DataFrame, bounds: Bounds = FREE) -> pd.Series:
     bounds.check(len(cov))
+    exact = _exact_ratio(cov.to_numpy(), np.ones(len(cov)), bounds)
+    if exact is not None:
+        return _finish(exact, cov.index, bounds)
     return _finish(_quadratic(cov.to_numpy(), bounds), cov.index, bounds)
 
 
@@ -119,22 +152,24 @@ def max_sharpe(
     excess = mean.to_numpy() - risk_free
     if _best_return(excess, bounds) <= 0:
         raise OptimizationError("No allowed portfolio is expected to beat the risk-free rate.")
-    top = np.abs(excess).max()
-    e = excess / top
+    exact = _exact_ratio(cov.to_numpy(), excess, bounds)
+    if exact is not None:
+        return _finish(exact, cov.index, bounds)
+    # In units of the best allowed return, y stays near 1 even when the edge is tiny.
+    e = excess / _best_return(excess, bounds)
     q = cov.to_numpy() / (np.trace(cov.to_numpy()) / n)
-    lower_rows = np.eye(n) - bounds.lower
-    upper_rows = bounds.upper - np.eye(n)
-    rows = np.vstack([lower_rows, upper_rows])  # rows @ y >= 0 enforces the weight limits
+    constraints: list[dict] = [{"type": "eq", "fun": lambda y: e @ y - 1, "jac": lambda y: e}]
+    if bounds.active:
+        # rows @ y >= 0 enforces the weight limits
+        rows = np.vstack([np.eye(n) - bounds.lower, bounds.upper - np.eye(n)])
+        constraints.append({"type": "ineq", "fun": lambda y: rows @ y, "jac": lambda y: rows})
     start = _best_weights(excess, bounds)
     result = minimize(
         lambda y: 0.5 * y @ q @ y,
         start / (e @ start),
         jac=lambda y: q @ y,
         bounds=[(0, None)] * n,
-        constraints=[
-            {"type": "eq", "fun": lambda y: e @ y - 1, "jac": lambda y: e},
-            {"type": "ineq", "fun": lambda y: rows @ y, "jac": lambda y: rows},
-        ],
+        constraints=constraints,
         method="SLSQP",
         options={"maxiter": 1000, "ftol": 1e-13},
     )

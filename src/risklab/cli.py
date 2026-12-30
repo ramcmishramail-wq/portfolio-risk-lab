@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from risklab import __version__, simulate, stress, var
+from risklab import __version__, experiment, robustness, simulate, stress, var
 from risklab.backtest import walk_forward
 from risklab.covariance import ESTIMATORS
 from risklab.data import BUNDLED, DataError, Dataset, load_csv, load_dataset
@@ -143,6 +143,69 @@ def cmd_backtest(args: argparse.Namespace) -> None:
     print("\nThe range is a 95% bootstrap interval. If it includes zero, the gap may be luck.")
 
 
+def _cost_text(bps: float) -> str:
+    if bps == 0:
+        return "no edge"
+    return ">1000 bps" if bps == float("inf") else f"{bps:.0f} bps"
+
+
+def cmd_robustness(args: argparse.Namespace) -> None:
+    data = _dataset(args)
+    results = {
+        name: walk_forward(data, make_strategy(name, cov=args.cov), cost_bps=args.cost_bps)
+        for name in STRATEGIES
+    }
+    base = results[robustness.BENCHMARK]
+    tests = robustness.adjusted_p_values(results)
+    rows = []
+    for name, row in tests.iterrows():
+        cost = robustness.break_even_cost(results[str(name)], base)
+        rows.append(
+            [
+                STRATEGIES[str(name)],
+                f"{row['sharpe_difference']:+.2f}",
+                f"{row['p_value']:.3f}",
+                f"{row['adjusted_p']:.3f}",
+                "no edge"
+                if cost == 0
+                else ">1000 bps"
+                if cost == float("inf")
+                else f"{cost:.0f} bps",
+            ]
+        )
+    print("Sharpe ratio against equal weight\n")
+    _print_table(rows, ["Strategy", "Difference", "p", "Adjusted p", "Break-even cost"])
+    print("\nAdjusted p allows for testing several strategies at once (Romano-Wolf).")
+    periods = robustness.by_period(results)
+    if len(periods):
+        print("\nSharpe ratio by period\n")
+        _print_table(
+            [[STRATEGIES[str(n)], *(f"{v:.2f}" for v in periods[n])] for n in periods],
+            ["Strategy", *map(str, periods.index)],
+        )
+
+
+def cmd_experiment(args: argparse.Namespace) -> None:
+    table = experiment.estimation_error(
+        assets=args.assets, months=args.months, trials=args.trials, cov=args.cov, seed=args.seed
+    )
+    print(
+        f"{args.trials} simulated markets, {args.months} months of history each.\n"
+        "Share of the best possible Sharpe ratio that each strategy really achieves\n"
+    )
+    share = table.pivot(index="strategy", columns="assets", values="share_of_best")
+    order = share.mean(axis=1).sort_values(ascending=False).index
+    _print_table(
+        [[STRATEGIES[name], *(f"{v:.0%}" for v in share.loc[name])] for name in order],
+        ["Strategy", *(f"{n} assets" for n in share.columns)],
+    )
+    worst = table[table["strategy"] == "max-sharpe"].iloc[-1]
+    print(
+        f"\nWith {worst['assets']} assets, maximum Sharpe looks like {worst['seeming_sharpe']:.2f} "
+        f"on its own history and really delivers {worst['true_sharpe']:.2f}."
+    )
+
+
 def cmd_var(args: argparse.Namespace) -> None:
     data = _dataset(args)
     returns = _strategy_returns(args, data)
@@ -162,11 +225,21 @@ def cmd_var(args: argparse.Namespace) -> None:
                 f"{r['kupiec_p']:.3f}",
                 f"{r['independence_p']:.3f}",
                 f"{r['es_statistic']:+.2f}",
+                "" if name == "normal" else f"{r['loss_vs_normal']:+.1%} (p {r['loss_p']:.3f})",
                 str(r["zone"]),
             ]
             for name, r in table.iterrows()
         ],
-        ["Model", "Breaches", "Rate", "Kupiec p", "Independence p", "ES test", "Zone"],
+        [
+            "Model",
+            "Breaches",
+            "Rate",
+            "Kupiec p",
+            "Independence p",
+            "ES test",
+            "Loss vs normal",
+            "Zone",
+        ],
     )
     print(
         "\nBest quantile loss first. A p-value below 0.05 is evidence against the model."
@@ -262,7 +335,13 @@ def cmd_report(args: argparse.Namespace) -> None:
     from risklab.report import build_report
 
     data = _dataset(args)
-    html = build_report(data, cov=args.cov, cost_bps=args.cost_bps, var_level=args.level)
+    html = build_report(
+        data,
+        cov=args.cov,
+        cost_bps=args.cost_bps,
+        var_level=args.level,
+        settings_grid=args.settings_grid,
+    )
     args.output.write_text(html, encoding="utf-8")
     print(f"Wrote {args.output} ({len(html) / 1e6:.1f} MB)")
 
@@ -304,6 +383,17 @@ def build_parser() -> argparse.ArgumentParser:
         "backtest", parents=[source, portfolio("all", "all")], help="walk-forward comparison"
     )
     sub.set_defaults(run=cmd_backtest)
+    sub = commands.add_parser(
+        "robustness", parents=[source], help="could the backtest result be luck?"
+    )
+    sub.set_defaults(run=cmd_robustness)
+    sub = commands.add_parser("experiment", help="simulated markets with known answers")
+    sub.add_argument("--assets", type=int, nargs="+", default=[5, 20, 50])
+    sub.add_argument("--months", type=int, default=120)
+    sub.add_argument("--trials", type=int, default=100)
+    sub.add_argument("--cov", default="ledoit-wolf", choices=list(ESTIMATORS))
+    sub.add_argument("--seed", type=int, default=0)
+    sub.set_defaults(run=cmd_experiment)
     sub = commands.add_parser("var", parents=[source, one], help="forecast VaR and test the models")
     sub.add_argument("--level", type=float, default=0.95)
     sub.add_argument("--window", type=int, help="periods used for each forecast")
@@ -321,6 +411,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub.set_defaults(run=cmd_simulate)
     sub = commands.add_parser("report", parents=[source], help="write the interactive HTML report")
     sub.add_argument("--level", type=float, default=0.95, help="VaR level")
+    sub.add_argument(
+        "--settings-grid",
+        action="store_true",
+        help="also try other settings (a few minutes on daily data)",
+    )
     sub.add_argument("-o", "--output", type=Path, default=Path("report.html"))
     sub.set_defaults(run=cmd_report)
     return parser

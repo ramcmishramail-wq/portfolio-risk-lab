@@ -10,6 +10,12 @@ from risklab.report import build_payload, render
 from tests.conftest import make_dataset
 
 
+def split(command):
+    """Split on spaces, except inside the bundled asset names."""
+    kept = command.replace("US stocks", "US_stocks").replace("US 10y Tr", "US_10y_Tr")
+    return [part.replace("_", " ") for part in kept.split()]
+
+
 @pytest.mark.parametrize(
     ("command", "expected"),
     [
@@ -18,6 +24,9 @@ from tests.conftest import make_dataset
         ("backtest --strategy hrp", "benchmark"),
         ("var --level 0.95", "GARCH-t"),
         ("robustness", "2000-2009"),
+        ("optimize --weights US stocks=60% --weights US 10y Treasuries=40%", "60.0%"),
+        ("backtest --weights Gold=100%", "Your portfolio"),
+        ("simulate --years 1 --paths 50 --real", "after inflation"),
         ("experiment --assets 3 --trials 3", "really delivers"),
         ("stress", "October 1987 crash"),
         ("stress --shock Gold=-20%", "Gold (given)"),
@@ -25,7 +34,7 @@ from tests.conftest import make_dataset
     ],
 )
 def test_commands_run(command, expected, capsys):
-    assert main(command.split()) == 0
+    assert main(split(command)) == 0
     assert expected in capsys.readouterr().out
 
 
@@ -37,6 +46,9 @@ def test_commands_run(command, expected, capsys):
         ("optimize --strategy min-variance --max-weight 0.1", "No portfolio of 4"),
         ("stress --shock Tin=-5%", "Unknown asset: Tin"),
         ("var --level 5", "level must be"),
+        ("optimize --weights Gold=50%", "add up to 50.0%"),
+        ("optimize --weights Tin=100%", "Unknown asset: Tin"),
+        ("simulate --dataset currencies --real", "needs consumer prices"),
     ],
 )
 def test_mistakes_get_one_clear_line(command, expected, capsys):
@@ -79,6 +91,7 @@ def test_report_numbers_match_the_library(multi):
     limits, tail = np.array(parity["var"]), np.array(parity["returns"][-len(parity["var"]) :])
     assert len(parity["breach"]) == np.sum(tail < -limits)
     assert payload["grid"] is None
+    assert 0 < parity["real_return"] < parity["stats"]["annual_return"]
     for strategy in payload["strategies"].values():
         assert pd.DataFrame(strategy["weights"]).sum(axis=1).to_numpy() == pytest.approx(
             1, abs=1e-3
@@ -91,3 +104,23 @@ def test_settings_grid_covers_the_default_setting(random_returns):
     assert data.lookback in grid["lookbacks"] and data.rebalance_every in grid["rebalances"]
     size = len(grid["lookbacks"]) * len(grid["rebalances"])
     assert all(len(values) == size for values in grid["values"].values())
+
+
+def test_custom_portfolio_appears_in_the_report(random_returns):
+    data = make_dataset(random_returns)
+    payload = build_payload(data, custom={"A": 0.6, "C": 0.4})
+    mine = payload["strategies"]["custom"]
+    assert mine["label"] == "Your portfolio"
+    assert mine["weights"][-1] == [0.6, 0, 0.4, 0, 0]
+    assert mine["adjusted_p"] is not None and payload["real"] is False
+
+
+def test_report_command_uses_the_given_weights(tmp_path, random_returns):
+    prices, page = tmp_path / "mine.csv", tmp_path / "report.html"
+    (100 * (1 + random_returns).cumprod().iloc[:400]).to_csv(prices)
+    weights = ["--weights", "A=60%", "--weights", "C=40%"]
+    # A short history leaves too little to test on, which must be explained.
+    assert main(["report", "--prices", str(prices), *weights, "-o", str(page)]) == 1
+    (100 * (1 + random_returns).cumprod()).to_csv(prices)
+    assert main(["report", "--prices", str(prices), *weights, "-o", str(page)]) == 0
+    assert "Your portfolio" in page.read_text(encoding="utf-8")

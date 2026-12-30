@@ -29,6 +29,9 @@ All portfolios are long-only and fully invested.
 Covariance estimators: sample, exponentially weighted, and Ledoit-Wolf (2004) shrinkage
 towards a scaled identity matrix (the default).
 
+A portfolio given with `--weights` is rebalanced back to those weights on the same schedule
+and pays the same costs.
+
 ## Is the difference real?
 
 **Range.** Each strategy's Sharpe ratio is compared with equal weight using a paired
@@ -89,6 +92,8 @@ test sample, and the Ledoit-Wolf matrix equals scikit-learn's.
 - **Shock** moves the assets you name and gives the others their conditional expectation
   from the covariance matrix. Correlations often rise in real crises, so it can understate
   losses.
+- **After inflation** means each period's return divided by that period's rise in US consumer
+  prices. With `--real`, simulated contributions also keep their buying power.
 - **Simulation** resamples blocks of the strategy's own backtest returns. It cannot
   produce a decade worse than its history allows, so read the lower band as optimistic.
 

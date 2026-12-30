@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 RISK_FREE_COLUMN = "risk_free"
+CPI_COLUMN = "cpi"
 
 
 class DataError(ValueError):
@@ -22,6 +23,7 @@ class Dataset:
 
     `risk_free` is the per-period risk-free return *earned over* each return
     period, so it lines up with `returns` and uses no future information.
+    `inflation` is the rise in consumer prices over each return period, if known.
     """
 
     name: str
@@ -34,6 +36,7 @@ class Dataset:
     lookback: int = 0
     rebalance_every: int = 0
     episodes: dict[str, tuple[str, str]] = field(default_factory=dict)
+    inflation: pd.Series | None = None
 
     @property
     def returns(self) -> pd.DataFrame:
@@ -145,7 +148,8 @@ def load_csv(path: str | Path, *, risk_free: float = 0.0) -> Dataset:
     """Load prices from a CSV: dates in the first column, one asset per other column.
 
     `risk_free` is an annual rate in decimals, used when the file has no
-    `risk_free` column of annual rates.
+    `risk_free` column of annual rates. A `cpi` column holding a consumer price
+    index turns on results after inflation.
     """
     path = Path(path)
     try:
@@ -179,6 +183,7 @@ def load_dataset(name: str) -> Dataset:
         lookback=info.lookback,
         rebalance_every=info.rebalance_every,
         episodes=info.episodes,
+        inflation=base.inflation,
     )
 
 
@@ -189,6 +194,12 @@ def _assemble(name: str, frame: pd.DataFrame, *, risk_free: float) -> Dataset:
         annual = pd.to_numeric(frame.pop(RISK_FREE_COLUMN), errors="coerce")
         if annual.isna().any() or (annual <= -1).any():
             raise DataError("The risk_free column has missing or invalid annual rates.")
+    inflation = None
+    if CPI_COLUMN in frame:
+        # The index must be positive and complete, exactly like a price.
+        level = validate_prices(frame[[CPI_COLUMN]])[CPI_COLUMN]
+        inflation = level.pct_change(fill_method=None).iloc[1:].rename("inflation")
+        frame = frame.drop(columns=CPI_COLUMN)
     prices = validate_prices(frame)
     periods = infer_periods_per_year(pd.DatetimeIndex(prices.index))
     if annual is None:
@@ -203,4 +214,5 @@ def _assemble(name: str, frame: pd.DataFrame, *, risk_free: float) -> Dataset:
         risk_free=per_period.rename("risk_free"),
         lookback=lookback,
         rebalance_every={252: 21, 52: 4, 12: 3, 4: 1, 1: 1}[periods],
+        inflation=inflation,
     )

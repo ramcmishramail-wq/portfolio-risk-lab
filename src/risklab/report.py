@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
 from importlib.resources import files
 
 import numpy as np
@@ -14,8 +15,11 @@ from risklab.backtest import walk_forward
 from risklab.covariance import correlation, ledoit_wolf
 from risklab.data import Dataset
 from risklab.optimize import (
+    CUSTOM,
+    CUSTOM_LABEL,
     STRATEGIES,
     efficient_frontier,
+    fixed_strategy,
     make_strategy,
     risk_contributions,
 )
@@ -56,17 +60,23 @@ def build_payload(
     cost_bps: float = 10.0,
     var_level: float = 0.95,
     settings_grid: bool = False,
+    custom: Mapping[str, float] | None = None,
 ) -> dict:
     """Run every analysis and return plain data for the page.
 
     `settings_grid` repeats every backtest with nine combinations of lookback and
-    rebalancing, which takes several times longer.
+    rebalancing, which takes several times longer. `custom` adds a
+    portfolio of fixed weights to the comparison.
     """
     ppy = dataset.periods_per_year
     results = {
         name: walk_forward(dataset, make_strategy(name, cov=cov), cost_bps=cost_bps)
         for name in STRATEGIES
     }
+    labels = dict(STRATEGIES)
+    if custom:
+        results[CUSTOM] = walk_forward(dataset, fixed_strategy(custom), cost_bps=cost_bps)
+        labels[CUSTOM] = CUSTOM_LABEL
     benchmark = results[BENCHMARK]
     adjusted = robustness.adjusted_p_values(results, samples=1000)["adjusted_p"]
     periods = robustness.by_period(results)
@@ -86,8 +96,13 @@ def build_payload(
         table = var.forecast(result.returns, CHART_VAR_MODEL, level=var_level, window=var_window)
         checks = var.compare(result.returns, level=var_level, window=var_window)
         latest = result.weights.iloc[-1]
+        real = (
+            None
+            if dataset.inflation is None
+            else metrics.after_inflation(result.returns, dataset.inflation)
+        )
         projection = simulate.project(
-            result.returns,
+            result.returns if real is None else real,
             periods=PROJECTION_YEARS * ppy,
             start=100.0,
             paths=2000,
@@ -107,8 +122,9 @@ def build_payload(
             )
         )
         strategies[name] = {
-            "label": STRATEGIES[name],
+            "label": labels[name],
             "stats": _clean(result.summary()),
+            "real_return": None if real is None else round(metrics.annual_return(real, ppy), 6),
             "sharpe_difference": difference,
             "adjusted_p": None if name == BENCHMARK else round(float(adjusted[name]), 4),
             "break_even_bps": None
@@ -156,6 +172,7 @@ def build_payload(
         "var_model": var.MODELS[CHART_VAR_MODEL][0],
         "var_window": var_window,
         "benchmark": BENCHMARK,
+        "real": dataset.inflation is not None,
         "projection_years": PROJECTION_YEARS,
         "assets": [str(c) for c in dataset.prices.columns],
         "dates": _dates(benchmark.returns.index),

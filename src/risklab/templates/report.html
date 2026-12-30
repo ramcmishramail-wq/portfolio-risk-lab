@@ -187,7 +187,7 @@ function draw() {
   const tiles = [["Annual return", "annual_return", pct], ["Volatility", "annual_volatility", pct], ["Sharpe ratio", "sharpe", num], ["Deepest drawdown", "max_drawdown", pct], [`Average loss, worst 5% of ${period}s`, "es_95", pct], ["Traded per year", "annual_turnover", v => pct(v, 0)]];
   document.getElementById("tiles").replaceChildren(...tiles.map(([l, k, f]) => el("div", { className: "tile" }, el("span", { textContent: l }), el("b", { textContent: f(S.stats[k]) }), el("span", { textContent: same ? "This is the benchmark" : `${B.label}: ${f(B.stats[k])}` }))));
 
-  let c = card("Growth of 1 invested", `After ${D.cost_bps} basis points of cost on every trade. Log scale, so equal heights are equal percentage changes.`, true);
+  let c = card("Growth of 1 invested", `After ${D.cost_bps} basis points of cost on every trade. Log scale, so equal heights are equal percentage changes.${D.real ? ` After inflation, ${S.label.toLowerCase()} returned ${pct(S.real_return)} a year.` : ""}`, true);
   let g = pair("growth"), flat = g.flat().concat(1);
   if (!same) c.append(legend(names));
   timeChart(c, { n: D.dates.length, dates: D.dates, lo: Math.min(...flat) * .97, hi: Math.max(...flat) * 1.05, log: true, height: 320, format: v => String(+v.toPrecision(3)), label: "Growth of 1 invested over time",
@@ -203,7 +203,7 @@ function draw() {
     readout: i => [day(D.dates[i]), dd.map((s, k) => [names[k][0], pct(s[i]), names[k][1]])] });
   c.append(el("details", {}, el("summary", { textContent: "Deepest drawdowns" }), table(["Peak", "Lowest", "Recovered", "Depth"], S.drawdowns.map(d => [d.peak ? day(d.peak) : "Start", day(d.trough), d.recovery ? day(d.recovery) : "Not yet", pct(d.depth)]))));
 
-  c = card("Weights chosen at each rebalance", `Set from the previous ${D.lookback} ${period}s only.`);
+  c = card("Weights chosen at each rebalance", key === "custom" ? "Brought back to your chosen weights each time." : `Set from the previous ${D.lookback} ${period}s only.`);
   c.append(legend(D.assets.map((a, i) => [a, assetColor(i), "box"])));
   const cum = S.weights.map(w => { let t = 0; return [0, ...w.map(v => t += v)]; });
   timeChart(c, { n: cum.length, dates: D.rebalances, lo: 0, hi: 1, format: v => pct(v, 0), label: "Portfolio weights over time",
@@ -211,17 +211,17 @@ function draw() {
     readout: i => [day(D.rebalances[i]), D.assets.map((a, k) => [a, pct(S.weights[i][k]), assetColor(k)]).reverse()] });
   c.append(dataView(["Last in year", ...D.assets], yearEnds(D.rebalances).map(i => [day(D.rebalances[i]), ...S.weights[i].map(v => pct(v))])));
 
-  c = card("All strategies compared", `Same data, dates and costs. "Sharpe difference" is against ${B.label.toLowerCase()}, with a 95% bootstrap range. "Adjusted p" allows for trying six strategies at once: below 0.05, luck alone is an unlikely explanation.`, true);
+  c = card("All strategies compared", `Same data, dates and costs. "Sharpe difference" is against ${B.label.toLowerCase()}, with a 95% bootstrap range. "Adjusted p" allows for trying ${Object.keys(D.strategies).length - 1} strategies at once: below 0.05, luck alone is an unlikely explanation.`, true);
   const keys = Object.keys(D.strategies);
-  c.append(table(["Strategy", "Return", "Volatility", "Sharpe", "Sortino", "Deepest drawdown", "Traded per year", "Sharpe difference", "Adjusted p"], keys.map(k => { const s = D.strategies[k], d = s.sharpe_difference; return [s.label, pct(s.stats.annual_return), pct(s.stats.annual_volatility), num(s.stats.sharpe), num(s.stats.sortino), pct(s.stats.max_drawdown), pct(s.stats.annual_turnover, 0), d ? `${signed(d[0])}  (${signed(d[1])} to ${signed(d[2])})` : "Benchmark", pval(s.adjusted_p)]; }), keys.indexOf(key)));
+  c.append(table(["Strategy", "Return", ...(D.real ? ["After inflation"] : []), "Volatility", "Sharpe", "Deepest drawdown", "Traded per year", "Sharpe difference", "Adjusted p"], keys.map(k => { const s = D.strategies[k], d = s.sharpe_difference; return [s.label, pct(s.stats.annual_return), ...(D.real ? [pct(s.real_return)] : []), pct(s.stats.annual_volatility), num(s.stats.sharpe), pct(s.stats.max_drawdown), pct(s.stats.annual_turnover, 0), d ? `${signed(d[0])}  (${signed(d[1])} to ${signed(d[2])})` : "Benchmark", pval(s.adjusted_p)]; }), keys.indexOf(key)));
 
   if (D.blocks.length > 1) {
-    c = card("Did it work in every period?", "Sharpe ratio in each stretch of the backtest. A good strategy should not depend on one lucky decade." + (same ? "" : S.break_even_bps === "none" ? " Even with free trading, the overall Sharpe ratio is no better than equal weight." : ` The overall advantage in Sharpe ratio would vanish at trading costs of ${S.break_even_bps} basis points.`), !D.grid || same);
+    c = card("Did it work in every period?", "Sharpe ratio in each stretch of the backtest. A good strategy should not depend on one lucky decade." + (same ? "" : S.break_even_bps === "none" ? " Even with free trading, the overall Sharpe ratio is no better than equal weight." : ` The overall advantage in Sharpe ratio would vanish at trading costs of ${S.break_even_bps} basis points.`), !D.grid?.values[key]);
     if (!same) c.append(legend(names.map(n => [...n, "box"])));
     bars(c, D.blocks.map((b, i) => ({ name: b.replace("-", "–"), values: pair("by_period").map(v => v[i]) })), names, v => num(v), "Sharpe ratio by period");
     c.append(dataView(["Period", ...keys.map(k => D.strategies[k].label)], D.blocks.map((b, i) => [b.replace("-", "–"), ...keys.map(k => num(D.strategies[k].by_period[i]))])));
   }
-  if (D.grid && !same) {
+  if (D.grid?.values[key]) {
     c = card("Would other settings change the answer?", `Sharpe ratio minus ${B.label.toLowerCase()}'s for nine combinations, all over the same dates. Blue is better than the benchmark, red is worse.`);
     settings(c, D.grid.values[key]);
   }
@@ -254,7 +254,7 @@ function draw() {
   const mark = (ok, t) => { const s = el("span", { textContent: (ok ? "✓ " : "✕ ") + t }); return s; };
   c.append(table(["Model", "Breaks", "Expected", "Rate p-value", "Clustering p-value", "Tail size test", "Error vs normal model", `Zone, last ${Math.min(250, r.length)}`], S.var_tests.map(t => [t.model, String(t.breaches), num(t.expected, 0), pval(t.kupiec_p), pval(t.independence_p), mark(t.es_passed, num(t.es_statistic)), t.model === "Normal" ? "–" : `${t.loss_vs_normal > 0 ? "+" : ""}${pct(t.loss_vs_normal)} (p ${pval(t.loss_p)})`, t.zone[0].toUpperCase() + t.zone.slice(1)])));
 
-  c = card(`The next ${D.projection_years} years, if they resemble the past`, `Value of 100, from 2,000 reshuffled histories. Half of them end inside the darker band and 90% inside the lighter one. ${S.chance_of_loss < .01 ? "Fewer than 1%" : pct(S.chance_of_loss, 0)} end below 100.`);
+  c = card(`The next ${D.projection_years} years, if they resemble the past`, `Value of 100${D.real ? " in today's money, after inflation" : ""}, from 2,000 reshuffled histories. Half of them end inside the darker band and 90% inside the lighter one. ${S.chance_of_loss < .01 ? "Fewer than 1%" : pct(S.chance_of_loss, 0)} end below 100.`);
   const F = S.fan, months = F.length - 1;
   timeChart(c, { n: F.length, lo: 0, hi: Math.max(...F.map(q => q[4])) * 1.03, right: 52, format: v => String(Math.round(v)), label: "Range of simulated futures",
     xText: (root, X, h) => { for (let y = 0; y <= D.projection_years; y += 2) sv(root, "text", { x: X(y / D.projection_years * months), y: h - 4, "text-anchor": "middle" }, y ? y + "y" : "Now"); },
@@ -327,7 +327,7 @@ function heatmap(host) {
 
 for (const [k, s] of Object.entries(D.strategies)) pick.append(el("option", { value: k, textContent: s.label }));
 const wanted = decodeURIComponent(location.hash.slice(1));
-pick.value = Object.hasOwn(D.strategies, wanted) ? wanted : "risk-parity";
+pick.value = Object.hasOwn(D.strategies, wanted) ? wanted : Object.hasOwn(D.strategies, "custom") ? "custom" : "risk-parity";
 document.getElementById("intro").textContent = `${D.description}. Backtest from ${day(D.dates[0])} to ${day(D.dates.at(-1))}; the data before that, from ${day(D.first_data)}, was used only to choose the first weights.`;
 pick.addEventListener("change", () => {
   // Some sandboxed viewers refuse this; the report works without a shareable link.

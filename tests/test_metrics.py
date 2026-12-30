@@ -62,3 +62,11 @@ def test_sharpe_difference_detects_a_real_gap_and_ignores_none():
     assert low > 0
     gap, low, high = metrics.sharpe_difference(b, b, 0.0, 252)
     assert gap == low == high == 0
+
+
+def test_after_inflation_by_hand(multi):
+    r = series([0.10, 0.02])
+    real = metrics.after_inflation(r, pd.Series([0.05, 0.02], index=r.index))
+    assert real.tolist() == pytest.approx([1.10 / 1.05 - 1, 0.0])
+    # US consumer prices rose about 13% over 1980, the well-known peak year.
+    assert (1 + multi.inflation.loc["1980"]).prod() - 1 == pytest.approx(0.125, abs=0.01)

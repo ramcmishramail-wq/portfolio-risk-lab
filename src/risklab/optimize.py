@@ -6,7 +6,7 @@ wraps them as functions of past returns, which is what the backtester needs.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -313,7 +313,31 @@ STRATEGIES: dict[str, str] = {
     "max-sharpe": "Maximum Sharpe",
     "min-cvar": "Minimum CVaR",
 }
+CUSTOM = "custom"
+CUSTOM_LABEL = "Your portfolio"
 SUPPORTS_BOUNDS = frozenset({"min-variance", "max-sharpe", "min-cvar"})
+
+
+def fixed_strategy(weights: Mapping[str, float]) -> Strategy:
+    """Always return to the same weights, such as 60% stocks and 40% bonds.
+
+    Assets that are not named get nothing. The weights must add up to 1.
+    """
+    values = pd.Series(weights, dtype=float)
+    if values.empty or not np.isfinite(values).all() or (values < 0).any():
+        raise ValueError("Weights must be zero or more.")
+    if abs(values.sum() - 1) > 1e-6:
+        raise ValueError(f"The weights add up to {values.sum():.1%}, not 100%.")
+
+    def strategy(history: pd.DataFrame, risk_free: float) -> pd.Series:
+        unknown = values.index.difference(history.columns)
+        if len(unknown):
+            raise ValueError(
+                f"Unknown asset: {', '.join(unknown)}. Known: {', '.join(history.columns)}."
+            )
+        return values.reindex(history.columns, fill_value=0.0).rename("weight")
+
+    return strategy
 
 
 def make_strategy(name: str, *, cov: str = "ledoit-wolf", bounds: Bounds = FREE) -> Strategy:

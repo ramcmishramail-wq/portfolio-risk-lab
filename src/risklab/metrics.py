@@ -13,6 +13,11 @@ def annual_return(returns: pd.Series, periods_per_year: int) -> float:
     return float(np.exp(np.log1p(returns).mean() * periods_per_year) - 1)
 
 
+def after_inflation(returns: pd.Series, inflation: pd.Series) -> pd.Series:
+    """Growth in what the money can buy, for the periods in `returns`."""
+    return ((1 + returns) / (1 + inflation.loc[returns.index]) - 1).rename(returns.name)
+
+
 def annual_volatility(returns: pd.Series, periods_per_year: int) -> float:
     return float(returns.std(ddof=1) * np.sqrt(periods_per_year))
 

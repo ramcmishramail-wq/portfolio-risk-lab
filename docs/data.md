@@ -14,6 +14,7 @@ every source file used.
 | Gold | World Bank Pink Sheet via [datasets/gold-prices](https://github.com/datasets/gold-prices) | Price change |
 | Silver | World Bank Pink Sheet via [datasets/silver-prices](https://github.com/datasets/silver-prices) | Price change |
 | `risk_free` | The same 10-year yield | Annual rate; the rate at the start of a month applies to that month |
+| `cpi` | US consumer price index, Bureau of Labor Statistics, from the same Shiller file | Used only to express results after inflation, never to choose weights |
 
 The sample starts in 1975 because US residents could not freely own gold bullion before
 31 December 1974. It ends where Shiller's dividends end, so no dividend is guessed.

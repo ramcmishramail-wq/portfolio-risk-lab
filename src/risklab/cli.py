@@ -12,12 +12,16 @@ from risklab import __version__, experiment, robustness, simulate, stress, var
 from risklab.backtest import walk_forward
 from risklab.covariance import ESTIMATORS
 from risklab.data import BUNDLED, DataError, Dataset, load_csv, load_dataset
-from risklab.metrics import sharpe_difference
+from risklab.metrics import after_inflation, annual_return, sharpe_difference
 from risklab.optimize import (
+    CUSTOM,
+    CUSTOM_LABEL,
     STRATEGIES,
     SUPPORTS_BOUNDS,
     Bounds,
     OptimizationError,
+    Strategy,
+    fixed_strategy,
     make_strategy,
     risk_contributions,
 )
@@ -47,8 +51,19 @@ def _bounds(args: argparse.Namespace) -> Bounds:
     return Bounds(args.min_weight, args.max_weight)
 
 
+def _label(args: argparse.Namespace) -> str:
+    return CUSTOM_LABEL if args.weights else STRATEGIES[args.strategy]
+
+
+def _strategy(args: argparse.Namespace) -> Strategy:
+    """The strategy asked for. Weights given by hand win over --strategy."""
+    if args.weights:
+        return fixed_strategy(dict(args.weights))
+    return make_strategy(args.strategy, cov=args.cov, bounds=_bounds(args))
+
+
 def _strategy_returns(args: argparse.Namespace, data: Dataset) -> pd.Series:
-    strategy = make_strategy(args.strategy, cov=args.cov, bounds=_bounds(args))
+    strategy = _strategy(args)
     result = walk_forward(
         data,
         strategy,
@@ -66,7 +81,7 @@ def _latest_weights(args: argparse.Namespace, data: Dataset) -> tuple[pd.Series,
             f"The data has {len(data.returns)} periods, fewer than the {window} needed."
         )
     history = data.returns.iloc[-window:]
-    strategy = make_strategy(args.strategy, cov=args.cov, bounds=_bounds(args))
+    strategy = _strategy(args)
     weights = strategy(history, float(data.risk_free.iloc[-window:].mean()))
     return weights, ESTIMATORS[args.cov](history)
 
@@ -86,7 +101,7 @@ def cmd_optimize(args: argparse.Namespace) -> None:
     weights, cov = _latest_weights(args, data)
     share = risk_contributions(weights, cov)
     volatility = float((weights @ cov @ weights * data.periods_per_year) ** 0.5)
-    print(f"{STRATEGIES[args.strategy]}, using data to {data.prices.index[-1].date()}\n")
+    print(f"{_label(args)}, using data to {data.prices.index[-1].date()}\n")
     _print_table(
         [[a, _percent(weights[a]), _percent(share[a])] for a in weights.index],
         ["Asset", "Weight", "Share of risk"],
@@ -94,8 +109,15 @@ def cmd_optimize(args: argparse.Namespace) -> None:
     print(f"\nEstimated volatility: {_percent(volatility)} a year")
 
 
+def _real_return(returns: pd.Series, data: Dataset) -> float:
+    assert data.inflation is not None
+    return annual_return(after_inflation(returns, data.inflation), data.periods_per_year)
+
+
 def cmd_backtest(args: argparse.Namespace) -> None:
     data = _dataset(args)
+    if args.weights:
+        args.strategy = "equal-weight" if args.strategy == "all" else args.strategy
     names = list(STRATEGIES) if args.strategy == "all" else ["equal-weight", args.strategy]
     options = {
         "lookback": args.lookback,
@@ -110,11 +132,15 @@ def cmd_backtest(args: argparse.Namespace) -> None:
         results[name] = walk_forward(
             data, make_strategy(name, cov=args.cov, bounds=bounds), **options
         )
+    if args.weights:
+        results[CUSTOM] = walk_forward(data, _strategy(args), **options)
+    labels = STRATEGIES | {CUSTOM: CUSTOM_LABEL}
     base = results["equal-weight"]
     print(
         f"{data.name}: {base.returns.index[0].date()} to {base.returns.index[-1].date()}, "
         f"{len(base.returns)} periods, {args.cost_bps:g} bps per trade\n"
     )
+    real = data.inflation is not None
     rows = []
     for name, result in results.items():
         s = result.summary()
@@ -127,8 +153,9 @@ def cmd_backtest(args: argparse.Namespace) -> None:
             versus = f"{gap:+.2f} ({low:+.2f} to {high:+.2f})"
         rows.append(
             [
-                STRATEGIES[name],
+                labels[name],
                 _percent(s["annual_return"]),
+                *([_percent(_real_return(result.returns, data))] if real else []),
                 _percent(s["annual_volatility"]),
                 f"{s['sharpe']:.2f}",
                 _percent(s["max_drawdown"]),
@@ -138,7 +165,16 @@ def cmd_backtest(args: argparse.Namespace) -> None:
         )
     _print_table(
         rows,
-        ["Strategy", "Return", "Vol", "Sharpe", "Max DD", "Turnover", "Sharpe vs equal wt"],
+        [
+            "Strategy",
+            "Return",
+            *(["Real"] if real else []),
+            "Vol",
+            "Sharpe",
+            "Max DD",
+            "Turnover",
+            "Sharpe vs equal wt",
+        ],
     )
     print("\nThe range is a 95% bootstrap interval. If it includes zero, the gap may be luck.")
 
@@ -155,6 +191,9 @@ def cmd_robustness(args: argparse.Namespace) -> None:
         name: walk_forward(data, make_strategy(name, cov=args.cov), cost_bps=args.cost_bps)
         for name in STRATEGIES
     }
+    labels = STRATEGIES | {CUSTOM: CUSTOM_LABEL}
+    if args.weights:
+        results[CUSTOM] = walk_forward(data, _strategy(args), cost_bps=args.cost_bps)
     base = results[robustness.BENCHMARK]
     tests = robustness.adjusted_p_values(results)
     rows = []
@@ -162,7 +201,7 @@ def cmd_robustness(args: argparse.Namespace) -> None:
         cost = robustness.break_even_cost(results[str(name)], base)
         rows.append(
             [
-                STRATEGIES[str(name)],
+                labels[str(name)],
                 f"{row['sharpe_difference']:+.2f}",
                 f"{row['p_value']:.3f}",
                 f"{row['adjusted_p']:.3f}",
@@ -180,7 +219,7 @@ def cmd_robustness(args: argparse.Namespace) -> None:
     if len(periods):
         print("\nSharpe ratio by period\n")
         _print_table(
-            [[STRATEGIES[str(n)], *(f"{v:.2f}" for v in periods[n])] for n in periods],
+            [[labels[str(n)], *(f"{v:.2f}" for v in periods[n])] for n in periods],
             ["Strategy", *map(str, periods.index)],
         )
 
@@ -213,7 +252,7 @@ def cmd_var(args: argparse.Namespace) -> None:
     table = var.compare(returns, level=args.level, window=window)
     first = table.iloc[0]
     print(
-        f"{STRATEGIES[args.strategy]}, one-period {args.level:.1%} VaR, "
+        f"{_label(args)}, one-period {args.level:.1%} VaR, "
         f"{first['periods']} forecasts, {first['expected']:.1f} breaches expected\n"
     )
     _print_table(
@@ -247,28 +286,31 @@ def cmd_var(args: argparse.Namespace) -> None:
     )
 
 
+def _parse_weight(text: str) -> tuple[str, float]:
+    return _parse_pair(text, 'a weight. Write it like "Gold=20%"', 0, 1)
+
+
 def _parse_shock(text: str) -> tuple[str, float]:
+    return _parse_pair(text, 'a shock. Write it like "Gold=-20%" or "Gold=-0.2"', -1, 10)
+
+
+def _parse_pair(text: str, what: str, low: float, high: float) -> tuple[str, float]:
     name, separator, size = text.rpartition("=")
     try:
         if not separator or not name:
             raise ValueError
         value = float(size.rstrip("%")) / 100 if size.endswith("%") else float(size)
-        if not -1 <= value < 10:
+        if not low <= value <= high:
             raise ValueError
     except ValueError:
-        raise argparse.ArgumentTypeError(
-            f'{text!r} is not a shock. Write it like "Gold=-20%" or "Gold=-0.2".'
-        ) from None
+        raise argparse.ArgumentTypeError(f"{text!r} is not {what}.") from None
     return name, value
 
 
 def cmd_stress(args: argparse.Namespace) -> None:
     data = _dataset(args)
     weights, cov = _latest_weights(args, data)
-    print(
-        f"{STRATEGIES[args.strategy]} weights: "
-        + ", ".join(f"{a} {_percent(w)}" for a, w in weights.items())
-    )
+    print(f"{_label(args)} weights: " + ", ".join(f"{a} {_percent(w)}" for a, w in weights.items()))
     if args.shock:
         table = stress.shock(weights, cov, dict(args.shock))
         print()
@@ -305,6 +347,10 @@ def cmd_stress(args: argparse.Namespace) -> None:
 def cmd_simulate(args: argparse.Namespace) -> None:
     data = _dataset(args)
     returns = _strategy_returns(args, data)
+    if args.real:
+        if data.inflation is None:
+            raise DataError("--real needs consumer prices: add a cpi column to your file.")
+        returns = after_inflation(returns, data.inflation)
     ppy = data.periods_per_year
     result = simulate.project(
         returns,
@@ -316,10 +362,12 @@ def cmd_simulate(args: argparse.Namespace) -> None:
         seed=args.seed,
     )
     final = result.quantiles().iloc[-1]
+    basis = "In today's money, after inflation" if args.real else "Not adjusted for inflation"
     print(
-        f"{STRATEGIES[args.strategy]}, {args.years:g} years, {args.paths:,} simulated paths\n"
+        f"{_label(args)}, {args.years:g} years, {args.paths:,} simulated paths\n"
         f"Start {args.start:,.0f}, then {args.contribution:+,.0f} each period "
         f"({result.paid_in[-1]:,.0f} net paid in)\n"
+        f"{basis}\n"
     )
     _print_table(
         [[f"{level:.0%}", f"{value:,.0f}"] for level, value in final.items()],
@@ -341,6 +389,7 @@ def cmd_report(args: argparse.Namespace) -> None:
         cost_bps=args.cost_bps,
         var_level=args.level,
         settings_grid=args.settings_grid,
+        custom=dict(args.weights) if args.weights else None,
     )
     args.output.write_text(html, encoding="utf-8")
     print(f"Wrote {args.output} ({len(html) / 1e6:.1f} MB)")
@@ -360,6 +409,13 @@ def build_parser() -> argparse.ArgumentParser:
     either.add_argument("--prices", type=Path, help="CSV: dates, then one asset per column")
     group.add_argument(
         "--risk-free", type=float, default=0.0, help="annual rate for --prices, such as 0.04"
+    )
+    group.add_argument(
+        "--weights",
+        type=_parse_weight,
+        action="append",
+        metavar="ASSET=SHARE",
+        help="your own portfolio instead of a strategy; repeat for each asset",
     )
     group.add_argument("--cov", default="ledoit-wolf", choices=list(ESTIMATORS))
     group.add_argument("--cost-bps", type=float, default=10.0, help="cost per unit traded")
@@ -405,6 +461,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--years", type=float, default=10)
     sub.add_argument("--start", type=float, default=10_000)
     sub.add_argument("--contribution", type=float, default=0, help="per period; negative to spend")
+    sub.add_argument("--real", action="store_true", help="give all amounts in today's money")
     sub.add_argument("--goal", type=float)
     sub.add_argument("--paths", type=int, default=5000)
     sub.add_argument("--seed", type=int, default=0)

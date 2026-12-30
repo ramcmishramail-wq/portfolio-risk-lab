@@ -11,6 +11,7 @@ from risklab.optimize import (
     Bounds,
     OptimizationError,
     efficient_frontier,
+    fixed_strategy,
     hierarchical_risk_parity,
     make_strategy,
     max_sharpe,
@@ -151,3 +152,11 @@ def test_singular_covariance_falls_back_to_the_general_solver():
     names = ["A", "B"]
     cov = pd.DataFrame(0.04, index=names, columns=names)
     assert min_variance(cov).sum() == pytest.approx(1)
+
+
+def test_fixed_strategy_fills_gaps_and_refuses_bad_weights(random_returns):
+    weights = fixed_strategy({"B": 0.7, "A": 0.3})(random_returns, 0.0)
+    assert weights.tolist() == [0.3, 0.7, 0, 0, 0]
+    for bad in ({"A": 0.5}, {"A": 1.5, "B": -0.5}, {}):
+        with pytest.raises(ValueError):
+            fixed_strategy(bad)

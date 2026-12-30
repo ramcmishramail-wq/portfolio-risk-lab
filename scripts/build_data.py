@@ -82,6 +82,9 @@ def monthly(raw: Path) -> pd.DataFrame:
     base = returns.index[0] - pd.offsets.MonthBegin(1)
     levels = pd.concat([pd.DataFrame(100.0, index=[base], columns=levels.columns), levels])
     levels["risk_free"] = yields.reindex(levels.index)
+    levels["cpi"] = sp["Consumer Price Index"].reindex(levels.index)
+    if levels.isna().any().any():
+        raise SystemExit("Gaps in the yield or consumer price data")
     return levels.round(6)
 
 

@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portfolio risk report</title>
+<style>
+:root {
+  color-scheme: light;
+  --page:#f9f9f9; --surface:#fff; --ink:#191919; --ink2:#666; --grid:#e7e7e7; --axis:#c2c2c2;
+  --border:rgba(11,11,11,.1); --mid:#efefef; --good:#0aac23; --warning:#fbb315; --critical:#dc3c3d;
+  --s1:#257de0; --s2:#f47230; --s3:#00b894; --s4:#f2a600; --s5:#ee7fac; --s6:#008a17; --s7:#6a4ce2; --s8:#ec4647;
+}
+@media (prefers-color-scheme: dark) { :root {
+  color-scheme: dark;
+  --page:#0b0b0b; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c; --grid:#303030; --axis:#474747;
+  --border:rgba(255,255,255,.1); --mid:#383838;
+  --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23; --s7:#9887ef; --s8:#eb6263;
+} }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--page); color:var(--ink); font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
+main { max-width:1120px; margin:0 auto; padding:32px 20px 64px; }
+h1 { font-size:28px; line-height:1.2; margin:0 0 6px; }
+h2 { font-size:17px; margin:0 0 2px; }
+p { margin:0; } .sub { color:var(--ink2); font-size:14px; max-width:75ch; }
+.filters { position:sticky; top:0; z-index:5; background:var(--page); padding:14px 0; margin-top:14px; display:flex; gap:10px; align-items:center; }
+select { font:inherit; color:var(--ink); background:var(--surface); border:1px solid var(--axis); border-radius:8px; padding:7px 10px; }
+.grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.card { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:18px; min-width:0; }
+.wide { grid-column:1/-1; }
+.tiles { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:12px; margin-bottom:16px; }
+.tile { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:14px; }
+.tile b { display:block; font-size:26px; font-weight:600; line-height:1.25; } .tile span { color:var(--ink2); font-size:13px; display:block; }
+.legend { display:flex; flex-wrap:wrap; gap:4px 16px; margin:10px 0 2px; font-size:13px; color:var(--ink2); }
+.legend i { display:inline-block; width:14px; height:3px; border-radius:2px; margin-right:6px; vertical-align:middle; }
+.legend i.box { height:10px; width:10px; } .legend i.dot { height:9px; width:9px; border-radius:50%; }
+svg { display:block; width:100%; margin-top:8px; overflow:visible; }
+svg text { fill:var(--ink2); font-size:12px; font-variant-numeric:tabular-nums; } svg text.strong { fill:var(--ink); }
+svg [tabindex]:focus { outline:2px solid var(--s1); outline-offset:1px; }
+.scroll { overflow-x:auto; margin-top:10px; }
+table { border-collapse:collapse; width:100%; font-size:13.5px; font-variant-numeric:tabular-nums; }
+th,td { text-align:right; padding:7px 10px; border-bottom:1px solid var(--grid); white-space:nowrap; }
+th { color:var(--ink2); font-weight:500; } th:first-child,td:first-child { text-align:left; padding-left:0; }
+tr.on td { font-weight:600; }
+details { margin-top:10px; font-size:13.5px; } summary { cursor:pointer; color:var(--ink2); }
+details .scroll { max-height:280px; overflow:auto; }
+#tip { position:fixed; pointer-events:none; z-index:10; background:var(--surface); border:1px solid var(--axis); border-radius:8px; padding:8px 11px; font-size:13px; box-shadow:0 4px 16px rgba(0,0,0,.14); display:none; max-width:280px; }
+#tip div { display:flex; align-items:center; gap:7px; } #tip i { width:12px; height:3px; border-radius:2px; flex:none; } #tip b { font-variant-numeric:tabular-nums; } #tip span,#tip .when { color:var(--ink2); }
+ul { margin:8px 0 0; padding-left:20px; } li { margin:4px 0; max-width:85ch; }
+@media (max-width:820px) { .grid { grid-template-columns:minmax(0,1fr); } .tiles { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media print { .filters { position:static; } .card { break-inside:avoid; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Portfolio risk report</h1>
+  <p class="sub" id="intro"></p>
+  <div class="filters"><label for="pick">Strategy</label><select id="pick"></select></div>
+  <div class="tiles" id="tiles"></div>
+  <div class="grid" id="cards"></div>
+</main>
+<div id="tip" role="status"></div>
+<script type="application/json" id="data">__PAYLOAD__</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("data").textContent);
+const NS = "http://www.w3.org/2000/svg";
+const tip = document.getElementById("tip");
+const pick = document.getElementById("pick");
+// Colours belong to assets, so they never change with the selected strategy.
+// Past eight assets, the rest share one neutral colour instead of a repeated hue.
+const assetColor = i => i < 8 ? `var(--s${i + 1})` : "var(--axis)";
+const pct = (v, d = 1) => v == null ? "–" : (v * 100).toFixed(d).replace(/^-(?=0(\.0+)?$)/, "").replace("-", "−") + "%";
+const num = (v, d = 2) => v == null ? "–" : v.toFixed(d).replace(/^-(?=0(\.0+)?$)/, "").replace("-", "−");
+const signed = (v, d = 2) => v == null ? "–" : (v > 0 ? "+" : "") + num(v, d);
+const pval = v => v == null ? "–" : v < 0.001 ? "<0.001" : v.toFixed(3);
+const day = s => { if (!s) return "–"; const d = new Date(s + "T00:00Z"); return d.toLocaleDateString("en-GB", { timeZone: "UTC", year: "numeric", month: "short", ...(D.periods_per_year > 12 ? { day: "numeric" } : {}) }); };
+const period = { 252: "day", 52: "week", 12: "month", 4: "quarter", 1: "year" }[D.periods_per_year];
+
+function el(tag, props = {}, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k in node ? node[k] = v : node.setAttribute(k, v);
+  node.append(...kids); return node;
+}
+function sv(parent, tag, attrs, text) {
+  const node = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) k === "style" ? node.style.cssText = v : node.setAttribute(k, v);
+  if (text != null) node.textContent = text;
+  parent.append(node); return node;
+}
+function showTip(x, y, when, rows) {
+  tip.replaceChildren(el("div", { className: "when", textContent: when }), ...rows.map(r => {
+    const row = el("div"); if (r[2]) { const key = el("i"); key.style.background = r[2]; row.append(key); }
+    row.append(el("b", { textContent: r[1] }), el("span", { textContent: r[0] })); return row; }));
+  tip.style.display = "block";
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = Math.max(8, x + 16 + w > innerWidth ? x - w - 16 : x + 16) + "px";
+  tip.style.top = Math.max(8, Math.min(y - h / 2, innerHeight - h - 8)) + "px";
+}
+const hideTip = () => tip.style.display = "none";
+function hoverable(node, title, rows) {
+  node.setAttribute("tabindex", 0); node.setAttribute("role", "img");
+  node.setAttribute("aria-label", title + ": " + rows.map(r => r[1] + " " + r[0]).join(", "));
+  node.addEventListener("pointermove", e => showTip(e.clientX, e.clientY, title, rows));
+  node.addEventListener("focus", () => { const b = node.getBoundingClientRect(); showTip(b.right, b.top + b.height / 2, title, rows); });
+  node.addEventListener("pointerleave", hideTip); node.addEventListener("blur", hideTip);
+}
+function table(heads, rows, active) {
+  const body = el("tbody", {}, ...rows.map((r, i) => el("tr", { className: i === active ? "on" : "" }, ...r.map(c => c instanceof Node ? el("td", {}, c) : el("td", { textContent: c })))));
+  return el("div", { className: "scroll" }, el("table", {}, el("thead", {}, el("tr", {}, ...heads.map(h => el("th", { textContent: h })))), body));
+}
+const dataView = (heads, rows) => el("details", {}, el("summary", { textContent: "Show as table" }), table(heads, rows));
+function legend(items) { return el("div", { className: "legend" }, ...items.map(([name, color, kind]) => { const key = el("i", { className: kind || "" }); key.style.background = color; return el("span", {}, key, name); })); }
+function card(title, sub, wide) {
+  const node = el("section", { className: "card" + (wide ? " wide" : "") }, el("h2", { textContent: title }), el("p", { className: "sub", textContent: sub }));
+  document.getElementById("cards").append(node); return node;
+}
+function ticks(lo, hi, n = 5) {
+  const raw = (hi - lo) / n || 1, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw * 0.999), out = [];
+  for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + step * 1e-6; v += step) out.push(Math.abs(v) < step / 1e6 ? 0 : v);
+  return out;
+}
+function logTicks(lo, hi) {
+  const all = []; for (let e = -6; e < 9; e++) for (const m of [1, 2, 5]) all.push(m * 10 ** e);
+  const inside = all.filter(v => v >= lo && v <= hi); return inside.length >= 2 ? inside : ticks(lo, hi, 4);
+}
+// Shared frame for charts with a horizontal time axis: grid, axis labels and crosshair.
+function timeChart(host, { n, dates, lo, hi, log, height = 260, right = 16, format, label, draw, readout, xText }) {
+  const width = Math.max(host.clientWidth - 36, 260), L = 52, T = 8, B = 24;
+  const root = sv(host, "svg", { viewBox: `0 0 ${width} ${height}`, height, role: "img", tabindex: 0, "aria-label": label });
+  const f = log ? Math.log : v => v;
+  const X = i => L + i / Math.max(n - 1, 1) * (width - L - right);
+  const Y = v => T + (f(hi) - f(v)) / (f(hi) - f(lo)) * (height - T - B);
+  for (const t of log ? logTicks(lo, hi) : ticks(lo, hi)) {
+    sv(root, "line", { x1: L, x2: width - right, y1: Y(t), y2: Y(t), style: `stroke:var(--${!log && t === 0 ? "axis" : "grid"})` });
+    sv(root, "text", { x: L - 8, y: Y(t) + 4, "text-anchor": "end" }, format(t));
+  }
+  if (xText) xText(root, X, height);
+  else {
+    const years = []; dates.forEach((d, i) => { if (i && d.slice(0, 4) !== dates[i - 1].slice(0, 4)) years.push([i, +d.slice(0, 4)]); });
+    const every = [1, 2, 5, 10, 20].find(k => years.length / k <= width / 62) || 25;
+    years.filter(y => y[1] % every === 0).forEach(([i, y]) => { if (X(i) < width - right - 8) sv(root, "text", { x: X(i), y: height - 4, "text-anchor": "middle" }, y); });
+  }
+  draw(root, X, Y, width);
+  const cross = sv(root, "line", { y1: T, y2: height - B, style: "stroke:var(--ink2);display:none" });
+  let at = n - 1;
+  const move = (i, x, y) => { at = Math.max(0, Math.min(n - 1, i)); cross.setAttribute("x1", X(at)); cross.setAttribute("x2", X(at)); cross.style.display = ""; const [when, rows] = readout(at); showTip(x, y, when, rows); };
+  const leave = () => { cross.style.display = "none"; hideTip(); };
+  root.addEventListener("pointermove", e => { const b = root.getBoundingClientRect(); move(Math.round(((e.clientX - b.left) * width / b.width - L) / (width - L - right) * (n - 1)), e.clientX, e.clientY); });
+  root.addEventListener("pointerleave", leave); root.addEventListener("blur", leave);
+  root.addEventListener("keydown", e => { const s = { ArrowLeft: -1, ArrowRight: 1, PageUp: -Math.ceil(n / 20), PageDown: Math.ceil(n / 20) }[e.key]; if (!s) return; e.preventDefault(); const b = root.getBoundingClientRect(); move(at + s, b.left + X(Math.max(0, Math.min(n - 1, at + s))) * b.width / width, b.top + 60); });
+}
+const path = (values, X, Y, from = 0) => values.map((v, i) => (i ? "L" : "M") + X(i + from).toFixed(1) + " " + Y(v).toFixed(1)).join("");
+const line = (root, d, color) => sv(root, "path", { d, style: `fill:none;stroke:${color};stroke-width:2;stroke-linejoin:round;stroke-linecap:round` });
+const wash = (root, d, color, o = .1) => sv(root, "path", { d, style: `fill:${color};opacity:${o};stroke:none` });
+// Horizontal bars that can point both ways from zero, with one or more bars per row.
+function bars(host, rows, series, format, label) {
+  const width = Math.max(host.clientWidth - 36, 260), thick = 13, gap = 2, L = Math.min(190, width * .38);
+  const rowH = series.length * (thick + gap) + 16, height = rows.length * rowH + 4;
+  const all = rows.flatMap(r => r.values).concat(0), lo = Math.min(...all), hi = Math.max(...all);
+  const padL = lo < 0 ? 54 : 0, padR = hi > 0 ? 54 : 8, X = v => L + padL + (v - lo) / (hi - lo || 1) * (width - L - padL - padR);
+  const root = sv(host, "svg", { viewBox: `0 0 ${width} ${height}`, height, role: "group", "aria-label": label });
+  rows.forEach((r, j) => {
+    const top = j * rowH + 8;
+    const name = sv(root, "text", { x: 0, y: top + (rowH - 16) / 2 + 4, class: "strong" }, r.name);
+    if (name.getComputedTextLength() > L - 6) { let s = r.name; while (s.length > 3 && name.getComputedTextLength() > L - 6) { s = s.slice(0, -1); name.textContent = s.trimEnd() + "…"; } }
+    r.values.forEach((v, k) => {
+      const y = top + k * (thick + gap), x0 = X(0), len = Math.abs(X(v) - x0), s = v < 0 ? -1 : 1, q = Math.min(4, len);
+      sv(root, "path", { d: `M${x0} ${y}h${s * (len - q)}q${s * q} 0 ${s * q} ${q}v${thick - 2 * q}q0 ${q} ${-s * q} ${q}h${-s * (len - q)}z`, style: `fill:${series[k][1]}` });
+      sv(root, "text", { x: X(v) + s * 6, y: y + thick - 2, "text-anchor": v < 0 ? "end" : "start" }, format(v));
+    });
+    hoverable(sv(root, "rect", { x: 0, y: top - 5, width, height: rowH - 6, style: "fill:transparent" }), r.name, r.tip || r.values.map((v, k) => [series[k][0], format(v), series[k][1]]));
+  });
+  sv(root, "line", { x1: X(0), x2: X(0), y1: 2, y2: height - 4, style: "stroke:var(--axis)" });
+}
+// Last point of each year keeps the table short; the chart carries the detail.
+const yearEnds = dates => dates.map((_, i) => i).filter(i => i === dates.length - 1 || dates[i + 1].slice(0, 4) !== dates[i].slice(0, 4));
+
+function draw() {
+  hideTip();
+  const key = pick.value, S = D.strategies[key], B = D.strategies[D.benchmark], same = key === D.benchmark;
+  const names = same ? [[S.label, "var(--s1)"]] : [[S.label, "var(--s1)"], [B.label, "var(--s2)"]];
+  const pair = field => same ? [S[field]] : [S[field], B[field]];
+  document.getElementById("cards").replaceChildren();
+
+  const tiles = [["Annual return", "annual_return", pct], ["Volatility", "annual_volatility", pct], ["Sharpe ratio", "sharpe", num], ["Deepest drawdown", "max_drawdown", pct], [`Average loss, worst 5% of ${period}s`, "es_95", pct], ["Traded per year", "annual_turnover", v => pct(v, 0)]];
+  document.getElementById("tiles").replaceChildren(...tiles.map(([l, k, f]) => el("div", { className: "tile" }, el("span", { textContent: l }), el("b", { textContent: f(S.stats[k]) }), el("span", { textContent: same ? "This is the benchmark" : `${B.label}: ${f(B.stats[k])}` }))));
+
+  let c = card("Growth of 1 invested", `After ${D.cost_bps} basis points of cost on every trade. Log scale, so equal heights are equal percentage changes.`, true);
+  let g = pair("growth"), flat = g.flat().concat(1);
+  if (!same) c.append(legend(names));
+  timeChart(c, { n: D.dates.length, dates: D.dates, lo: Math.min(...flat) * .97, hi: Math.max(...flat) * 1.05, log: true, height: 320, format: v => String(+v.toPrecision(3)), label: "Growth of 1 invested over time",
+    draw: (r, X, Y) => g.map((s, i) => () => line(r, path(s, X, Y), names[i][1])).reverse().forEach(f => f()),
+    readout: i => [day(D.dates[i]), g.map((s, k) => [names[k][0], num(s[i]), names[k][1]])] });
+  c.append(dataView(["Year end", ...names.map(n => n[0])], yearEnds(D.dates).map(i => [day(D.dates[i]), ...g.map(s => num(s[i]))])));
+
+  c = card("Drawdown", "How far the portfolio was below its highest value so far.");
+  if (!same) c.append(legend(names));
+  const dd = pair("drawdown");
+  timeChart(c, { n: D.dates.length, dates: D.dates, lo: Math.min(...dd.flat()) * 1.05, hi: 0, format: v => pct(v, 0), label: "Drawdown over time",
+    draw: (r, X, Y) => { wash(r, path(dd[0], X, Y) + `L${X(dd[0].length - 1)} ${Y(0)}L${X(0)} ${Y(0)}z`, "var(--s1)"); if (dd[1]) line(r, path(dd[1], X, Y), "var(--s2)").style.strokeWidth = 1.5; line(r, path(dd[0], X, Y), "var(--s1)").style.strokeWidth = 1.5; },
+    readout: i => [day(D.dates[i]), dd.map((s, k) => [names[k][0], pct(s[i]), names[k][1]])] });
+  c.append(el("details", {}, el("summary", { textContent: "Deepest drawdowns" }), table(["Peak", "Lowest", "Recovered", "Depth"], S.drawdowns.map(d => [d.peak ? day(d.peak) : "Start", day(d.trough), d.recovery ? day(d.recovery) : "Not yet", pct(d.depth)]))));
+
+  c = card("Weights chosen at each rebalance", `Set from the previous ${D.lookback} ${period}s only.`);
+  c.append(legend(D.assets.map((a, i) => [a, assetColor(i), "box"])));
+  const cum = S.weights.map(w => { let t = 0; return [0, ...w.map(v => t += v)]; });
+  timeChart(c, { n: cum.length, dates: D.rebalances, lo: 0, hi: 1, format: v => pct(v, 0), label: "Portfolio weights over time",
+    draw: (r, X, Y) => D.assets.forEach((_, a) => sv(r, "path", { d: path(cum.map(w => w[a + 1]), X, Y) + cum.map((w, i) => [i, w[a]]).reverse().map(([i, v]) => `L${X(i).toFixed(1)} ${Y(v).toFixed(1)}`).join("") + "z", style: `fill:${assetColor(a)};stroke:var(--surface);stroke-width:1` })),
+    readout: i => [day(D.rebalances[i]), D.assets.map((a, k) => [a, pct(S.weights[i][k]), assetColor(k)]).reverse()] });
+  c.append(dataView(["Last in year", ...D.assets], yearEnds(D.rebalances).map(i => [day(D.rebalances[i]), ...S.weights[i].map(v => pct(v))])));
+
+  c = card("All strategies compared", `Same data, dates and costs. The last column is the Sharpe ratio minus ${B.label.toLowerCase()}'s, with a 95% bootstrap range. If the range includes zero, the history does not settle which is better. Six comparisons are made, so one can look convincing by luck.`, true);
+  const keys = Object.keys(D.strategies);
+  c.append(table(["Strategy", "Return", "Volatility", "Sharpe", "Sortino", "Deepest drawdown", "Traded per year", "Sharpe difference"], keys.map(k => { const s = D.strategies[k], d = s.sharpe_difference; return [s.label, pct(s.stats.annual_return), pct(s.stats.annual_volatility), num(s.stats.sharpe), num(s.stats.sortino), pct(s.stats.max_drawdown), pct(s.stats.annual_turnover, 0), d ? `${signed(d[0])}  (${signed(d[1])} to ${signed(d[2])})` : "Benchmark"]; }), keys.indexOf(key)));
+
+  c = card("Where the risk sits now", `Weights at the latest rebalance against each asset's share of portfolio variance over the last ${D.lookback} ${period}s.`);
+  const pairSeries = [["Weight", "var(--s1)"], ["Share of risk", "var(--s2)"]], last = S.weights.at(-1);
+  c.append(legend(pairSeries.map(s => [...s, "box"])));
+  bars(c, D.assets.map((a, i) => ({ name: a, values: [last[i], S.risk_share[i]] })), pairSeries, v => pct(v), "Weight and risk share by asset");
+  c.append(dataView(["Asset", "Weight", "Share of risk"], D.assets.map((a, i) => [a, pct(last[i]), pct(S.risk_share[i])])));
+
+  c = card("Efficient frontier, in hindsight", "The best return for each risk level using the full history. Nobody could have known it in advance.");
+  frontier(c);
+
+  c = card("Correlation", "Full history. Blue moves together, red moves opposite.");
+  heatmap(c);
+
+  if (S.stress.length) {
+    c = card("Past crises replayed", "What today's weights would have done, held unchanged through each episode.");
+    bars(c, S.stress.map(s => ({ name: s.name, values: [s.portfolio], tip: [["Portfolio", pct(s.portfolio)], ...D.assets.map((a, i) => [a + " part", pct(s[a]), assetColor(i)])] })), [["Portfolio", "var(--s1)"]], v => pct(v), "Portfolio result in past crises");
+    c.append(dataView(["Episode", "From", "To", "Portfolio", ...D.assets], S.stress.map(s => [s.name, day(s.start), day(s.end), pct(s.portfolio), ...D.assets.map(a => pct(s[a]))])));
+  }
+
+  const level = pct(D.var_level, 0), offset = D.dates.length - S.var.length, r = S.returns.slice(offset), loss = S.var.map(v => -v), vd = D.dates.slice(offset);
+  c = card(`Did the ${level} VaR forecasts hold up?`, `Each ${period}'s result against the ${D.var_model.toLowerCase()} limit forecast the ${period} before. The limit should be broken ${pct(1 - D.var_level, 0)} of the time. It was broken ${S.breach.length} times in ${r.length}, or ${pct(S.breach.length / r.length)}.`, true);
+  c.append(legend([["Result", "var(--axis)", "box"], ["Forecast limit", "var(--s1)"], ["Limit broken", "var(--critical)", "dot"]]));
+  timeChart(c, { n: r.length, dates: vd, lo: Math.min(...r, ...loss) * 1.05, hi: Math.max(...r) * 1.05, height: 300, format: v => pct(v, Math.max(...r) < .05 ? 1 : 0), label: "Results against VaR limit",
+    draw: (root, X, Y) => { sv(root, "path", { d: r.map((v, i) => `M${X(i).toFixed(1)} ${Y(0).toFixed(1)}V${Y(v).toFixed(1)}`).join(""), style: `stroke:var(--axis);stroke-width:${Math.max(.6, Math.min(3, (X(1) - X(0)) * .7))};fill:none` }); line(root, path(loss, X, Y), "var(--s1)").style.strokeWidth = r.length > 1500 ? 1.25 : 2; S.breach.forEach(i => sv(root, "circle", { cx: X(i), cy: Y(r[i]), r: r.length > 1500 ? 2.5 : 4, style: "fill:var(--critical);stroke:var(--surface);stroke-width:1" })); },
+    readout: i => [day(vd[i]), [["Result", pct(r[i], 2), "var(--axis)"], ["Forecast limit", pct(loss[i], 2), "var(--s1)"], ...(r[i] < loss[i] ? [["", "Limit broken", "var(--critical)"]] : [])]] });
+  c.append(el("p", { className: "sub", style: "margin-top:12px", textContent: "The six models on the same data, best quantile loss first. A low p-value (below 0.05) is evidence against the model: the first tests the number of breaks, the second whether they cluster." }));
+  const mark = (ok, t) => { const s = el("span", { textContent: (ok ? "✓ " : "✕ ") + t }); return s; };
+  c.append(table(["Model", "Breaks", "Expected", "Rate p-value", "Clustering p-value", "Tail size test", `Zone, last ${Math.min(250, r.length)}`], S.var_tests.map(t => [t.model, String(t.breaches), num(t.expected, 0), pval(t.kupiec_p), pval(t.independence_p), mark(t.es_passed, num(t.es_statistic)), t.zone[0].toUpperCase() + t.zone.slice(1)])));
+
+  c = card(`The next ${D.projection_years} years, if they resemble the past`, `Value of 100, from 2,000 reshuffled histories. Half of them end inside the darker band and 90% inside the lighter one. ${S.chance_of_loss < .01 ? "Fewer than 1%" : pct(S.chance_of_loss, 0)} end below 100.`);
+  const F = S.fan, months = F.length - 1;
+  timeChart(c, { n: F.length, lo: 0, hi: Math.max(...F.map(q => q[4])) * 1.03, right: 52, format: v => String(Math.round(v)), label: "Range of simulated futures",
+    xText: (root, X, h) => { for (let y = 0; y <= D.projection_years; y += 2) sv(root, "text", { x: X(y / D.projection_years * months), y: h - 4, "text-anchor": "middle" }, y ? y + "y" : "Now"); },
+    draw: (root, X, Y) => { for (const [a, b, o] of [[0, 4, .12], [1, 3, .2]]) wash(root, path(F.map(q => q[b]), X, Y) + F.map((q, i) => [i, q[a]]).reverse().map(([i, v]) => `L${X(i).toFixed(1)} ${Y(v).toFixed(1)}`).join("") + "z", "var(--s1)", o); line(root, path(F.map(q => q[2]), X, Y), "var(--s1)"); sv(root, "text", { x: X(months) + 8, y: Y(F[months][2]) + 4, class: "strong" }, Math.round(F[months][2])); },
+    readout: i => [`After ${num(i / months * D.projection_years, 1)} years`, [["95th percentile", num(F[i][4], 0)], ["75th", num(F[i][3], 0)], ["Median", num(F[i][2], 0), "var(--s1)"], ["25th", num(F[i][1], 0)], ["5th", num(F[i][0], 0)]]] });
+  c.append(dataView(["Year", "5th", "25th", "Median", "75th", "95th"], F.map((q, i) => [i, q]).filter(([i]) => i * D.projection_years % months < D.projection_years && Number.isInteger(+(i / months * D.projection_years).toFixed(6))).map(([i, q]) => [String(Math.round(i / months * D.projection_years)), ...q.map(v => num(v, 0))])));
+
+  c = card("Worst stretches", "The biggest loss over any run of this length in the backtest.");
+  c.append(table(["Length", "From", "To", "Result"], S.worst.map(w => [`${w.periods} ${period}${w.periods > 1 ? "s" : ""}`, day(w.first), day(w.last), pct(w.return)])));
+
+  c = card("Read this before relying on it", "Past results do not predict future ones, and nothing here is investment advice.", true);
+  c.append(el("ul", {}, ...D.caveats.concat([`Weights come from the previous ${D.lookback} ${period}s and are reset every ${D.rebalance_every} ${period}s. The covariance estimate is ${D.cov}.`, "Risk shares, the frontier and correlations describe the past sample and shift over time."]).map(t => el("li", { textContent: t }))));
+}
+
+function frontier(host) {
+  const F = D.frontier, width = Math.max(host.clientWidth - 36, 260), height = 280, L = 52, B = 40, T = 10, R = 20;
+  const xs = [...F.x, ...F.asset_x], ys = [...F.y, ...F.asset_y, 0], x1 = Math.max(...xs) * 1.1, y0 = Math.min(...ys), y1 = Math.max(...ys), pad = (y1 - y0) * .1;
+  const lo = y0 < 0 ? y0 - pad : 0, hi = y1 + pad;
+  const root = sv(host, "svg", { viewBox: `0 0 ${width} ${height}`, height, role: "group", "aria-label": "Efficient frontier and single assets" });
+  const X = v => L + v / x1 * (width - L - R), Y = v => T + (hi - v) / (hi - lo) * (height - T - B);
+  for (const t of ticks(lo, hi)) { sv(root, "line", { x1: L, x2: width - R, y1: Y(t), y2: Y(t), style: `stroke:var(--${t ? "grid" : "axis"})` }); sv(root, "text", { x: L - 8, y: Y(t) + 4, "text-anchor": "end" }, pct(t, hi - lo < .06 ? 1 : 0)); }
+  for (const t of ticks(0, x1)) sv(root, "text", { x: X(t), y: height - 22, "text-anchor": "middle" }, pct(t, 0));
+  sv(root, "text", { x: (L + width - R) / 2, y: height - 4, "text-anchor": "middle" }, "Volatility a year");
+  line(root, F.x.map((x, i) => (i ? "L" : "M") + X(x) + " " + Y(F.y[i])).join(""), "var(--s1)");
+  const placed = [];
+  D.assets.forEach((a, i) => {
+    const x = X(F.asset_x[i]), y = Y(F.asset_y[i]);
+    sv(root, "circle", { cx: x, cy: y, r: 5, style: "fill:var(--s2);stroke:var(--surface);stroke-width:2" });
+    // Try four positions around the dot and skip the label if all of them collide.
+    const label = sv(root, "text", { class: "strong" }, a), w = label.getComputedTextLength();
+    const spot = [[x + 9, y + 4], [x - 9 - w, y + 4], [x - w / 2, y - 10], [x - w / 2, y + 19]].find(([lx, ly]) => lx > L && lx + w < width && placed.every(p => lx > p[0] + p[2] + 3 || lx + w + 3 < p[0] || Math.abs(ly - p[1]) > 13) && D.assets.every((_, j) => j === i || !(X(F.asset_x[j]) > lx - 6 && X(F.asset_x[j]) < lx + w + 6 && Math.abs(Y(F.asset_y[j]) - ly + 4) < 10)));
+    if (spot) { label.setAttribute("x", spot[0]); label.setAttribute("y", spot[1]); placed.push([...spot, w]); } else label.remove();
+    hoverable(sv(root, "circle", { cx: x, cy: y, r: 13, style: "fill:transparent" }), a, [["return", pct(F.asset_y[i])], ["volatility", pct(F.asset_x[i])]]);
+  });
+  host.append(dataView(["Portfolio", "Return", "Volatility"], [...D.assets.map((a, i) => [a, pct(F.asset_y[i]), pct(F.asset_x[i])]), ...F.x.map((x, i) => [`Frontier ${i + 1}`, pct(F.y[i]), pct(x)])]));
+}
+function heatmap(host) {
+  const n = D.assets.length, width = Math.max(host.clientWidth - 36, 260), L = Math.min(120, width * .3), cell = Math.min(56, (width - L) / n), height = 26 + cell * n;
+  const root = sv(host, "svg", { viewBox: `0 0 ${width} ${height}`, height, role: "group", "aria-label": "Correlation matrix" });
+  const fit = (node, room) => { let s = node.textContent; while (s.length > 2 && node.getComputedTextLength() > room) { s = s.slice(0, -1); node.textContent = s.trimEnd() + "…"; } };
+  D.assets.forEach((a, i) => {
+    fit(sv(root, "text", { x: 0, y: 26 + cell * (i + .5) + 4, class: "strong" }, a), L - 8);
+    fit(sv(root, "text", { x: L + cell * (i + .5), y: 16, "text-anchor": "middle" }, a), cell - 4);
+    D.assets.forEach((b, j) => {
+      const v = D.correlation[i][j], strength = Math.round(Math.abs(v) * 85);
+      const box = sv(root, "rect", { x: L + cell * j + 1, y: 26 + cell * i + 1, width: cell - 2, height: cell - 2, rx: 4, style: `fill:color-mix(in oklab, var(${v < 0 ? "--s8" : "--s1"}) ${strength}%, var(--mid))` });
+      if (cell >= 34) sv(root, "text", { x: L + cell * (j + .5), y: 26 + cell * (i + .5) + 4, "text-anchor": "middle", style: `pointer-events:none;fill:${Math.abs(v) > .55 ? "#fff" : "var(--ink)"}` }, num(v));
+      hoverable(box, `${a} and ${b}`, [["correlation", num(v)]]);
+    });
+  });
+  host.append(dataView(["", ...D.assets], D.assets.map((a, i) => [a, ...D.correlation[i].map(v => num(v))])));
+}
+
+for (const [k, s] of Object.entries(D.strategies)) pick.append(el("option", { value: k, textContent: s.label }));
+const wanted = decodeURIComponent(location.hash.slice(1));
+pick.value = Object.hasOwn(D.strategies, wanted) ? wanted : "risk-parity";
+document.getElementById("intro").textContent = `${D.description}. Backtest from ${day(D.dates[0])} to ${day(D.dates.at(-1))}; the data before that, from ${day(D.first_data)}, was used only to choose the first weights.`;
+pick.addEventListener("change", () => {
+  // Some sandboxed viewers refuse this; the report works without a shareable link.
+  try { history.replaceState(null, "", "#" + pick.value); } catch { /* ignored */ }
+  draw();
+});
+let size = innerWidth, wait;
+addEventListener("resize", () => { if (innerWidth === size) return; size = innerWidth; clearTimeout(wait); wait = setTimeout(draw, 120); });
+draw();
+</script>
+</body>
+</html>

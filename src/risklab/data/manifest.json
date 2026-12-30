@@ -1,0 +1,37 @@
+{
+  "built": "2026-12-30",
+  "sources": {
+    "sp500.csv": {
+      "url": "https://raw.githubusercontent.com/datasets/s-and-p-500/main/data/data.csv",
+      "sha256": "fbc16004c823bea62372940ca733ead0a84a1f24d8a55862ef059f63551ecf1d"
+    },
+    "gold.csv": {
+      "url": "https://raw.githubusercontent.com/datasets/gold-prices/main/data/monthly.csv",
+      "sha256": "0b66dff5a23699571989e278d27f26fadaf885c4aa869aae67acd94cc85228ba"
+    },
+    "silver.csv": {
+      "url": "https://raw.githubusercontent.com/datasets/silver-prices/main/data/monthly.csv",
+      "sha256": "ec8a44505fdc1d8a3ba37b09320e0b9dbe388313d0206793f555ea36a72e40c2"
+    },
+    "us10y.csv": {
+      "url": "https://raw.githubusercontent.com/datasets/bond-yields-us-10y/main/data/monthly.csv",
+      "sha256": "6bc3eed6fd7294c717e8814563c9f66971d688dd03ef7eb037846ccc6c43c184"
+    },
+    "fx.csv": {
+      "url": "https://raw.githubusercontent.com/datasets/exchange-rates/main/data/daily.csv",
+      "sha256": "3c04a2c4c1ba374e3c9f0abdae84a0ce7f363956b64b40a544a684bde06b9f24"
+    }
+  },
+  "outputs": {
+    "multi_asset.csv": {
+      "rows": 622,
+      "first": "1974-12-01",
+      "last": "2026-09-01"
+    },
+    "currencies.csv": {
+      "rows": 7015,
+      "first": "1999-01-04",
+      "last": "2026-12-24"
+    }
+  }
+}
